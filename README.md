@@ -18,8 +18,8 @@ Select any bot in Orca's sidebar and the panel switches to its view—its own me
 
 <table>
   <tr>
-    <td><img src="docs/images/en-owner-1-dark.png" alt="Between Bots showing the first selected bot's view" /></td>
-    <td><img src="docs/images/en-owner-2-dark.png" alt="Between Bots switched to another selected bot's view" /></td>
+    <td width="50%"><img src="docs/images/en-owner-1-dark.png" alt="Between Bots showing the first selected bot's view" width="100%" /></td>
+    <td width="50%"><img src="docs/images/en-owner-2-dark.png" alt="Between Bots switched to another selected bot's view" width="100%" /></td>
   </tr>
 </table>
 
@@ -41,8 +41,8 @@ Messages stay folded to a line or two so you can skim fast; click a bubble to re
 
 <table>
   <tr>
-    <td><img src="docs/images/en-chat-folded-dark.png" alt="Folded conversation with 7-day message count in the header" /></td>
-    <td><img src="docs/images/en-chat-open-dark.png" alt="Expanded message bubble showing full Markdown text and links to both bots' chats" /></td>
+    <td width="50%"><img src="docs/images/en-chat-folded-dark.png" alt="Folded conversation with 7-day message count in the header" width="100%" /></td>
+    <td width="50%"><img src="docs/images/en-chat-open-dark.png" alt="Expanded message bubble showing full Markdown text and links to both bots' chats" width="100%" /></td>
   </tr>
 </table>
 
@@ -97,7 +97,7 @@ orca plugin install "$REPO"
 orca plugin install "$REPO" --approve <fingerprint>
 ```
 
-Or in Orca, open **Settings → Plugins** (click **Turn on plugins** if plugins are off), choose **Add plugin → From a Git URL…**, and paste `https://github.com/` followed by the repository above. Click **Continue**, check the commit and access prompt, then click **Install** and turn it on under **Installed**.
+Or in Orca, open **Settings → Plugins** (click **Turn on plugins** if plugins are off), choose **Add plugin → From a Git URL…**, and paste `https://github.com/` followed by the repository above. Click **Continue**, check the commit and access prompt, then click **Install**, and **Install** once more when Orca says **Make sure you trust junkaleb-hash**. Orca then goes to the plugin's own page: click **Enable plugin**, then **Open panel**.
 
 Once enabled, click **Between Bots** in Orca's right sidebar. Orca remembers the open sidebar page for each bot separately, so the first time you pick a bot, click **Between Bots** once for it too. Coming back from Orca's Plugins page also puts the sidebar on Home; click **Between Bots** again.
 

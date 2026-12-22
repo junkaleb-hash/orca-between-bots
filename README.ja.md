@@ -18,8 +18,8 @@ Orca のサイドバーで選んだ Bot が「自分」になり、Bot 同士の
 
 <table>
   <tr>
-    <td><img src="docs/images/en-owner-1-dark.png" alt="最初に選んだ Bot の視点" /></td>
-    <td><img src="docs/images/en-owner-2-dark.png" alt="別の Bot に切り替えた視点" /></td>
+    <td width="50%"><img src="docs/images/en-owner-1-dark.png" alt="最初に選んだ Bot の視点" width="100%" /></td>
+    <td width="50%"><img src="docs/images/en-owner-2-dark.png" alt="別の Bot に切り替えた視点" width="100%" /></td>
   </tr>
 </table>
 
@@ -42,8 +42,8 @@ Orca のサイドバーで選んだ Bot が「自分」になり、Bot 同士の
 
 <table>
   <tr>
-    <td><img src="docs/images/en-chat-folded-dark.png" alt="要約が折りたたまれた会話画面と上部の直近 7 日間カウント" /></td>
-    <td><img src="docs/images/en-chat-open-dark.png" alt="吹き出しを展開した画面。Markdown 全文の下に両方の Bot のチャットへのリンクがある" /></td>
+    <td width="50%"><img src="docs/images/en-chat-folded-dark.png" alt="要約が折りたたまれた会話画面と上部の直近 7 日間カウント" width="100%" /></td>
+    <td width="50%"><img src="docs/images/en-chat-open-dark.png" alt="吹き出しを展開した画面。Markdown 全文の下に両方の Bot のチャットへのリンクがある" width="100%" /></td>
   </tr>
 </table>
 
@@ -98,7 +98,7 @@ orca plugin install "$REPO"
 orca plugin install "$REPO" --approve <fingerprint>
 ```
 
-Orca の画面から入れるなら、**Settings → Plugins** を開き（無効なら **Turn on plugins**）、**Add plugin → From a Git URL…** に `https://github.com/` と上のリポジトリ名を続けて貼ります。**Continue** でコミットと権限を見てから **Install** を押し、**Installed** で有効にしてください。
+Orca の画面から入れるなら、**Settings → Plugins** を開き（無効なら **Turn on plugins**）、**Add plugin → From a Git URL…** に `https://github.com/` と上のリポジトリ名を続けて貼ります。**Continue** でコミットと権限を見てから **Install** を押し、**Make sure you trust junkaleb-hash** と出たらもう一度 **Install** を押します。インストールが終わるとこのプラグインのページに移るので、**Enable plugin**、続けて **Open panel** を押してください。
 
 有効にしたら、Orca の右サイドバーで **Between Bots** を押してください。右サイドバーでどのページを開いているかは Bot ごとに記憶されるので、初めて選んだ Bot では一度 **Between Bots** を押すと表示されます。Orca の Plugins ページから戻ったときも Home に戻るので、もう一度押してください。
 

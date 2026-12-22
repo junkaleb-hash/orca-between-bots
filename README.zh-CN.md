@@ -18,8 +18,8 @@
 
 <table>
   <tr>
-    <td><img src="docs/images/en-owner-1-dark.png" alt="选中第一只 Bot 时的聊天视角" /></td>
-    <td><img src="docs/images/en-owner-2-dark.png" alt="切换选中另一只 Bot 后的聊天视角" /></td>
+    <td width="50%"><img src="docs/images/en-owner-1-dark.png" alt="选中第一只 Bot 时的聊天视角" width="100%" /></td>
+    <td width="50%"><img src="docs/images/en-owner-2-dark.png" alt="切换选中另一只 Bot 后的聊天视角" width="100%" /></td>
   </tr>
 </table>
 
@@ -42,8 +42,8 @@
 
 <table>
   <tr>
-    <td><img src="docs/images/en-chat-folded-dark.png" alt="默认收起为一句简要的对话界面，顶部显示最近 7 天次数" /></td>
-    <td><img src="docs/images/en-chat-open-dark.png" alt="点开气泡后的完整 Markdown 原文，下面是去两只 Bot 聊天的链接" /></td>
+    <td width="50%"><img src="docs/images/en-chat-folded-dark.png" alt="默认收起为一句简要的对话界面，顶部显示最近 7 天次数" width="100%" /></td>
+    <td width="50%"><img src="docs/images/en-chat-open-dark.png" alt="点开气泡后的完整 Markdown 原文，下面是去两只 Bot 聊天的链接" width="100%" /></td>
   </tr>
 </table>
 
@@ -98,7 +98,7 @@ orca plugin install "$REPO"
 orca plugin install "$REPO" --approve <fingerprint>
 ```
 
-也可以在 Orca 里装：打开 **Settings → Plugins**（没启用先点 **Turn on plugins**），选 **Add plugin → From a Git URL…**，贴入 `https://github.com/` 拼上上面的仓库名。点 **Continue** 核对提交号和权限提示，再点 **Install**，并在 **Installed** 里打开开关。
+也可以在 Orca 里装：打开 **Settings → Plugins**（没启用先点 **Turn on plugins**），选 **Add plugin → From a Git URL…**，贴入 `https://github.com/` 拼上上面的仓库名。点 **Continue** 核对提交号和权限提示，再点 **Install**；弹出 **Make sure you trust junkaleb-hash** 时再点一次 **Install**。装完会直接跳到这个插件自己的页，点 **Enable plugin**，再点 **Open panel**。
 
 装好后，在 Orca 右侧栏点 **Between Bots** 即可。右侧栏停在哪一页，Orca 是按 Bot 分别记的，所以每只 Bot 第一次都要点一下 **Between Bots** 才看得到；从 Orca 的 Plugins 页回来，右侧栏也会回到 Home，再点一下就好。
 
