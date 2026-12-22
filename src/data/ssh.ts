@@ -1,9 +1,10 @@
-// Asks a paired computer for its bots' records and pictures, which no `orca` command gives.
+// Asks a paired computer for its bots' records and pictures, which no `orca` command gives. Only
+// when the owner switched it on: this is the one place that starts `ssh`, and it looks for itself.
 import { execFile } from 'node:child_process'
 import { MAX_AVATAR_BYTES, type Look } from './pictures.ts'
 
-/** Resolves with what the script below printed on that computer. */
-export type FetchBots = (host: string) => Promise<string>
+/** Resolves with what the script below printed on that computer; `isAllowed` reads the setting. */
+export type FetchBots = (host: string, isAllowed: () => Promise<boolean>, signal: AbortSignal) => Promise<string>
 export type FoundBot = {
   readonly id: string
   readonly name: string
@@ -43,14 +44,17 @@ const SCRIPT = [
 
 export const sshArguments = (host: string): string[] => ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '--', host, SCRIPT]
 
-export const fetchBots: FetchBots = (host) =>
-  new Promise((resolve, reject) => {
-    const child = execFile('ssh', sshArguments(host), { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES }, (error, stdout, stderr) =>
+export const fetchBots: FetchBots = async (host, isAllowed, signal) => {
+  if (!(await isAllowed())) throw new Error('ssh is switched off in the settings')
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const child = execFile('ssh', sshArguments(host), { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal }, (error, stdout, stderr) =>
       // The error's own message would repeat the whole script.
       error ? reject(new Error(stderr.trim().split('\n').at(-1) || `ssh failed (${String(error.code ?? error.signal)})`)) : resolve(stdout)
     )
     child.stdin?.end()
   })
+}
 
 /**
  * Throws unless all of it arrived; a login message before it does no harm. `isWhole` is false when

@@ -166,7 +166,9 @@ export class World {
   listsHomes = true
   /** What Orca here says when asked for its workspaces. */
   onWorkspaces: () => Promise<readonly Workspace[]> = () => Promise.resolve([])
-  onVisit = (host: string): Promise<string> => {
+  /** The setting that lets it use `ssh`, which is off for whoever never touched it. */
+  ssh: boolean | undefined = false
+  onVisit = (host: string, _signal: AbortSignal): Promise<string> => {
     const bots = this.clouds.get(host)
     return bots ? Promise.resolve(`欢迎登录\n${told(bots)}`) : Promise.reject(new Error('Connection timed out'))
   }
@@ -363,11 +365,14 @@ export class World {
   open(options: Partial<Environment> = {}): Worker {
     const handlers = new Map<string, (input: unknown, context: { signal: AbortSignal }) => unknown>()
     const listeners = new Set<(change: { key: string }) => void>()
-    const settings = { hiddenBots: '' }
+    let hiddenBots = ''
+    const changed = (key: string) => {
+      for (const listener of listeners) listener({ key })
+    }
     const orca = {
       panels: { handle: (name: string, handler: (input: unknown, context: { signal: AbortSignal }) => unknown) => handlers.set(name, handler) },
       settings: {
-        get: (key: 'hiddenBots') => Promise.resolve(settings[key]),
+        get: (key: string) => Promise.resolve(key === 'hiddenBots' ? hiddenBots : key === 'fetchPairedBotAvatarsViaSsh' ? this.ssh : undefined),
         onDidChange: (listener: (change: { key: string }) => void) => listeners.add(listener)
       },
       host: {
@@ -389,15 +394,21 @@ export class World {
       cacheDir: this.cacheDir,
       now: () => this.clock,
       username: () => this.username(),
-      fetchBots: (host) => {
+      fetchBots: (host, _isAllowed, signal) => {
         this.visits.push(`ssh ${host}`)
-        return this.onVisit(host)
+        return this.onVisit(host, signal)
       },
       runOrca: (args, signal) => {
         const answer = (result: object) => Promise.resolve(JSON.stringify({ result }))
         if (args[0] === 'environment') {
           this.visits.push('environments')
           return answer({ environments: this.paired.map((name) => ({ name })) })
+        }
+        if (args[1] === 'list') {
+          this.visits.push(`list ${args[3]}`)
+          const rows = this.clouds.get(args[3] ?? '')?.map(({ id, name, isHalf }) => ({ id, ...(isHalf ? {} : { name }), agent: 'claude', paused: false, specialty: '机密的话', linked: [] }))
+          const server = { name: 'third', on: 'third' }
+          return rows ? answer({ bots: [...rows, { id: 'elsewhere', name: '别处的', agent: 'claude', paused: false, specialty: null, linked: [], server }] }) : Promise.reject(new Error('timed out'))
         }
         if (args[0] === 'worktree') {
           this.visits.push(`homes ${args[3]}`)
@@ -459,8 +470,12 @@ export class World {
         return JSON.parse(JSON.stringify(await handler(input, { signal }))) as never
       },
       hide: (names) => {
-        settings.hiddenBots = names
-        for (const listener of listeners) listener({ key: 'hiddenBots' })
+        hiddenBots = names
+        changed('hiddenBots')
+      },
+      allowSsh: (isAllowed) => {
+        this.ssh = isAllowed
+        changed('fetchPairedBotAvatarsViaSsh')
       }
     }
   }
@@ -482,4 +497,5 @@ export function inChinese(line: Card['note'] | Message['brief'] | undefined, own
 export type Worker = {
   request<K extends keyof PluginRequests>(name: K, input: PluginRequests[K]['input'], signal?: AbortSignal): Promise<PluginRequests[K]['output']>
   hide(names: string): void
+  allowSsh(isAllowed: boolean): void
 }

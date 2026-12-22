@@ -9,7 +9,7 @@ import { messageOf } from './errors.ts'
 import { isNoneOf, matchBot, type KnownBot, type RemoteBot } from './identity.ts'
 import { resultOf } from './orca-cli.ts'
 import { pictureOf } from './pictures.ts'
-import { parseBots } from './ssh.ts'
+import { parseBots, type FoundBot } from './ssh.ts'
 
 const FILE = 'bots.json'
 const FORMAT = 2
@@ -47,8 +47,13 @@ type Stray = {
   /** Certain, and not only not found. */
   readonly isGone: boolean
 }
+/** A bot as `orca` lists it, or with all that `ssh` finds out. */
+type Listed = Pick<FoundBot, 'id' | 'name'> & { readonly record: FoundBot | null }
+type Home = { readonly id: string; readonly folder: string; readonly bot: string | null }
 type Host = {
   readonly fetchedAt: number
+  /** Whether pictures were asked for too. Version 1.0.1 always did, without saying so. */
+  readonly pictures?: boolean
   readonly bots: readonly SavedBot[]
   readonly strays: readonly Stray[]
 }
@@ -65,6 +70,8 @@ export type Roster = {
    * `isHidden` says whose chats must not even be listed.
    */
   refresh(bots: readonly RemoteBot[], isHidden: (name: string) => boolean): void
+  /** `ssh` was switched on or off: ends the lookups that run, and forgets which ones failed. */
+  restart(): void
 }
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
@@ -93,7 +100,7 @@ function isStray(value: unknown): value is Stray {
 
 function isHost(value: unknown): value is Host {
   const host = (value ?? {}) as Partial<Record<keyof Host, unknown>>
-  return typeof host.fetchedAt === 'number' && Array.isArray(host.bots) && host.bots.every(isSavedBot) && Array.isArray(host.strays) && host.strays.every(isStray)
+  return typeof host.fetchedAt === 'number' && ['undefined', 'boolean'].includes(typeof host.pictures) && Array.isArray(host.bots) && host.bots.every(isSavedBot) && Array.isArray(host.strays) && host.strays.every(isStray)
 }
 
 /** Whether every name of a bot was looked for in vain since the bot was last seen. */
@@ -101,7 +108,12 @@ const isStrayOf = (host: Host | undefined, { names, at }: Pick<RemoteBot, 'names
   [...names].every((name) => host?.strays.some((stray) => stray.name === name && stray.at >= at && fits(stray)))
 const isGoneBy = (host: Host | undefined, bot: Pick<RemoteBot, 'names' | 'at'>): boolean => isStrayOf(host, bot, ({ isGone }) => isGone)
 
-export function createRoster(env: Pick<Environment, 'cacheDir' | 'runOrca' | 'fetchBots' | 'now'>, changed: () => void, log: (message: string) => void): Roster {
+export function createRoster(
+  env: Pick<Environment, 'cacheDir' | 'runOrca' | 'fetchBots' | 'now'>,
+  maySsh: () => Promise<boolean>,
+  changed: () => void,
+  log: (message: string) => void
+): Roster {
   const pictureFile = (hash: string) => join(env.cacheDir, `${hash}.png`)
   const isWhole = (hash: string): boolean => {
     try {
@@ -110,7 +122,7 @@ export function createRoster(env: Pick<Environment, 'cacheDir' | 'runOrca' | 'fe
       return false
     }
   }
-  const running = new Set<string>()
+  const running = new Map<string, AbortController>()
   const failedAt = new Map<string, number>()
   let hosts: Map<string, Host> | null = null
   let known = new Map<string, readonly KnownBot[]>()
@@ -165,6 +177,12 @@ export function createRoster(env: Pick<Environment, 'cacheDir' | 'runOrca' | 'fe
     return hash
   }
 
+  const lookOf = ({ look: { avatar, avatarColor }, png }: FoundBot): Pick<SavedBot, 'avatar' | 'avatarColor' | 'upload'> => ({
+    avatar: typeof avatar === 'string' ? avatar : null,
+    avatarColor: typeof avatarColor === 'string' ? avatarColor : null,
+    upload: png && typeof avatar === 'string' && !avatar.startsWith('mascot:') ? keepPicture(png) : null
+  })
+
   async function chatsOf(bot: string, host: string): Promise<string[]> {
     // `--all`, because a former name is mostly found in chats that are closed by now.
     const { chats } = resultOf(await env.runOrca(['bot', 'chats', '--bot', bot, '--environment', host, '--all', '--json']))
@@ -172,34 +190,55 @@ export function createRoster(env: Pick<Environment, 'cacheDir' | 'runOrca' | 'fe
     return chats.flatMap((chat: { id?: unknown } | null) => (typeof chat?.id === 'string' ? [chat.id] : []))
   }
 
-  /** The workspace ids of bots' homes, by the name of the folder. */
-  async function homesOn(host: string): Promise<Map<string, string>> {
-    const { worktrees } = resultOf(await env.runOrca(['worktree', 'ps', '--environment', host, '--limit', String(MAX_WORKSPACES), '--json']))
-    if (!Array.isArray(worktrees)) throw new Error('not a list of workspaces')
-    return new Map(
-      worktrees.flatMap((row: { worktreeId?: unknown; path?: unknown; botHome?: unknown } | null) => {
-        const folder = typeof row?.path === 'string' ? /([^\\/]+)[\\/]*$/.exec(row.path)?.[1] : undefined
-        return row?.botHome === true && typeof row.worktreeId === 'string' && folder ? [[folder, row.worktreeId] as const] : []
-      })
-    )
+  async function sshOn(host: string, signal: AbortSignal): Promise<{ found: Listed[]; isWhole: boolean }> {
+    const { bots, isWhole } = parseBots(await env.fetchBots(host, maySsh, signal))
+    signal.throwIfAborted()
+    return { found: bots.map((record) => ({ id: record.id, name: record.name, record })), isWhole }
   }
 
-  async function look(host: string, wanted: readonly RemoteBot[], isHidden: (name: string) => boolean): Promise<{ complete: boolean }> {
+  async function listOn(host: string): Promise<{ found: Listed[]; isWhole: boolean }> {
+    const { bots } = resultOf(await env.runOrca(['bot', 'list', '--environment', host, '--json']))
+    if (!Array.isArray(bots)) throw new Error('not a list of bots')
+    // One with a server is on yet another computer.
+    const own = bots.filter((bot: { server?: unknown } | null) => !bot?.server)
+    const found = own.flatMap((bot: { id?: unknown; name?: unknown } | null) =>
+      typeof bot?.id === 'string' && typeof bot.name === 'string' && bot.name.trim() ? [{ id: bot.id, name: bot.name.trim(), record: null }] : []
+    )
+    return { found, isWhole: found.length === own.length }
+  }
+
+  /** The workspaces that are bots' homes. */
+  async function homesOn(host: string): Promise<Home[]> {
+    const { worktrees } = resultOf(await env.runOrca(['worktree', 'ps', '--environment', host, '--limit', String(MAX_WORKSPACES), '--json']))
+    if (!Array.isArray(worktrees)) throw new Error('not a list of workspaces')
+    return worktrees.flatMap((row: { worktreeId?: unknown; path?: unknown; bot?: unknown; botHome?: unknown } | null) => {
+      const folder = typeof row?.path === 'string' ? /([^\\/]+)[\\/]*$/.exec(row.path)?.[1] : undefined
+      return row?.botHome === true && typeof row.worktreeId === 'string' && folder ? [{ id: row.worktreeId, folder, bot: typeof row.bot === 'string' ? row.bot.trim() : null }] : []
+    })
+  }
+
+  /** Only `ssh` tells a bot's folder. Its name does as well, unless another has it, or it was renamed just now. */
+  function homeOf({ name, record }: Listed, homes: readonly Home[], before: string | null): string | null {
+    const [home, other] = homes.filter(({ folder, bot }) => (record ? folder === record.dir : bot === name))
+    if (home && !other) return home.id
+    return !record && homes.some(({ id }) => id === before) ? before : null
+  }
+
+  async function look(host: string, wanted: readonly RemoteBot[], isHidden: (name: string) => boolean, pictures: boolean, signal: AbortSignal): Promise<{ complete: boolean }> {
     if (!HOST.test(host)) throw new Error('not a name a computer can have')
     // Letters say where they are from, and only the pairings say which computers are the owner's.
     const { environments } = resultOf(await env.runOrca(['environment', 'list', '--json']))
     if (!Array.isArray(environments) || !environments.some((one: { name?: unknown } | null) => one?.name === host)) throw new Error('not paired with that computer')
     const startedAt = env.now()
     let complete = true
-    const [output, homes] = await Promise.all([
-      env.fetchBots(host),
+    const [{ found, isWhole }, homes] = await Promise.all([
+      pictures ? sshOn(host, signal) : listOn(host),
       homesOn(host).catch((error: unknown) => {
         complete = false
         log(`homes on ${host} not listed: ${messageOf(error)}`)
         return null
       })
     ])
-    const { bots: found, isWhole } = parseBots(output)
     if (!isWhole) {
       complete = false
       log(`not every bot on ${host} can be read`)
@@ -207,18 +246,18 @@ export function createRoster(env: Pick<Environment, 'cacheDir' | 'runOrca' | 'fe
 
     const before = load().get(host)
     const knownBefore = known.get(host) ?? []
-    let bots = found.map(({ id, name, dir, look: { avatar, avatarColor }, png }): SavedBot => {
-      const old = before?.bots.find((bot) => bot.id === id)
+    let bots = found.map((bot): SavedBot => {
+      const { id, name, record } = bot
+      const old = before?.bots.find((one) => one.id === id)
       // What was known as this bot so far still is, whatever it is called now.
       const mine = wanted.filter((one) => matchBot(one, knownBefore)?.id === id)
       return {
         id,
         key: old?.key ?? '',
         name,
-        home: homes ? (homes.get(dir) ?? null) : (old?.home ?? null),
-        avatar: typeof avatar === 'string' ? avatar : null,
-        avatarColor: typeof avatarColor === 'string' ? avatarColor : null,
-        upload: png && typeof avatar === 'string' && !avatar.startsWith('mascot:') ? keepPicture(png) : null,
+        home: homes ? homeOf(bot, homes, old?.home ?? null) : (old?.home ?? null),
+        // Without `ssh` it keeps the picture that is known.
+        ...(record ? lookOf(record) : { avatar: old?.avatar ?? null, avatarColor: old?.avatarColor ?? null, upload: old?.upload ?? null }),
         names: union(old?.names ?? [], ...mine.map((one) => one.names)),
         chats: union(old?.chats ?? [], ...mine.map((one) => one.chats)),
         chatsAt: old?.chatsAt ?? 0
@@ -274,17 +313,17 @@ export function createRoster(env: Pick<Environment, 'cacheDir' | 'runOrca' | 'fe
       return { ...bot, key, names: union(bot.names, ...mine.map(({ names }) => names)), chats: union(bot.chats, ...mine.map(({ chats }) => chats)) }
     })
     // Another computer's answer may have come in the meantime.
-    const next = new Map(load()).set(host, { fetchedAt: complete ? env.now() : 0, bots, strays })
+    const next = new Map(load()).set(host, { fetchedAt: complete ? env.now() : 0, pictures, bots, strays })
     save(next)
     use(next)
     return { complete }
   }
 
-  function isDue(host: string, wanted: readonly RemoteBot[]): boolean {
+  function isDue(host: string, wanted: readonly RemoteBot[], pictures: boolean): boolean {
     const now = env.now()
     if (running.has(host) || now - (failedAt.get(host) ?? -Infinity) < RETRY_MS) return false
     const last = load().get(host)
-    if (!last || now - last.fetchedAt >= FRESH_MS || now < last.fetchedAt) return true
+    if (!last || now - last.fetchedAt >= FRESH_MS || now < last.fetchedAt || (pictures && last.pictures === false)) return true
     return wanted.some((one) => !matchBot(one, known.get(host) ?? []) && !isStrayOf(last, one))
   }
 
@@ -300,27 +339,41 @@ export function createRoster(env: Pick<Environment, 'cacheDir' | 'runOrca' | 'fe
       return revision
     },
     refresh(bots, isHidden) {
-      for (const host of new Set([...bots.map((bot) => bot.host), ...load().keys()])) {
-        const wanted = bots.filter((bot) => bot.host === host)
-        if (!isDue(host, wanted)) continue
-        const before = revision
-        running.add(host)
-        look(host, wanted, isHidden)
-          .then(
-            ({ complete }) => {
-              if (complete) failedAt.delete(host)
-              else failedAt.set(host, env.now())
-            },
-            (error: unknown) => {
-              failedAt.set(host, env.now())
-              log(`bots on ${host} not fetched: ${messageOf(error)}`)
-            }
-          )
-          .finally(() => {
-            running.delete(host)
-            if (revision !== before) changed()
-          })
+      const start = (pictures: boolean) => {
+        for (const host of new Set([...bots.map((bot) => bot.host), ...load().keys()])) {
+          const wanted = bots.filter((bot) => bot.host === host)
+          if (!isDue(host, wanted, pictures)) continue
+          const before = revision
+          const controller = new AbortController()
+          const { signal } = controller
+          running.set(host, controller)
+          look(host, wanted, isHidden, pictures, signal)
+            .then(
+              ({ complete }) => {
+                if (complete) failedAt.delete(host)
+                else if (!signal.aborted) failedAt.set(host, env.now())
+              },
+              (error: unknown) => {
+                if (signal.aborted) return
+                failedAt.set(host, env.now())
+                log(`bots on ${host} not fetched: ${messageOf(error)}`)
+              }
+            )
+            .finally(() => {
+              running.delete(host)
+              // After a restart it is time to look again.
+              if (revision !== before || signal.aborted) changed()
+            })
+        }
       }
+      maySsh()
+        .catch(() => false)
+        .then(start)
+        .catch((error: unknown) => log(`paired computers not looked at: ${messageOf(error)}`))
+    },
+    restart() {
+      failedAt.clear()
+      for (const controller of running.values()) controller.abort()
     }
   }
 }

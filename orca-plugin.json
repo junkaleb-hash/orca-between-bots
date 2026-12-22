@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "between-bots",
   "name": "Between Bots",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Unofficial community plugin, a working demo for a proposal to Orca: read what your bots say to each other. Pick a bot and the right sidebar becomes its messenger, one row per teammate, red where a bot waits for you. It only reads, and sends nothing to any outside service.",
   "author": { "name": "junkaleb-hash", "url": "https://github.com/junkaleb-hash" },
   "repository": "https://github.com/junkaleb-hash/orca-between-bots",
@@ -53,6 +53,13 @@
         "type": "string",
         "default": "",
         "maxLength": 400
+      },
+      {
+        "key": "fetchPairedBotAvatarsViaSsh",
+        "title": "Fetch paired bots’ avatars via SSH",
+        "description": "When on, and while the panel is open, ssh is run to the paired computers your bots exchange messages with, to read the names and avatars of the bots there. It uses your own SSH setup, so a computer must have the same name in Orca as in ~/.ssh/config. When off, ssh is never run, and those bots show a letter as their avatar, or the avatar fetched before.",
+        "type": "boolean",
+        "default": false
       }
     ]
   },

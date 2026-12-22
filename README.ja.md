@@ -109,7 +109,7 @@ Orca の画面から入れるなら、**Settings → Plugins** を開き（無�
 ### インストール時に承認を求められる権限
 
 - **`trusted-worker`**：Orca ホスト上で別プロセスの Node.js ワーカーとして、あなたのユーザー権限で動きます。
-- **`settings:own`**：このプラグインの設定 2 つを保存します。`language`（`Automatic` で Orca に追従、`English`、`日本語`、`简体中文`）と `hiddenBots`（見たくない Bot の名前をカンマ区切りで指定、初期値は空。その Bot 自身のメッセージ・リストの行・アイテムは読み込みも表示もしませんが、ほかの Bot がメッセージの中でその Bot に触れている場合はそのまま表示します）。
+- **`settings:own`**：このプラグインの設定 3 つを保存します。`language`（`Automatic` で Orca に追従、`English`、`日本語`、`简体中文`）、`hiddenBots`（見たくない Bot の名前をカンマ区切りで指定、初期値は空。その Bot 自身のメッセージ・リストの行・アイテムは読み込みも表示もしませんが、ほかの Bot がメッセージの中でその Bot に触れている場合はそのまま表示します）、`fetchPairedBotAvatarsViaSsh`（**初期値はオフ**。オンにすると、パネルを開いている間、メールのやり取りがあるペアリング先に `ssh` で接続し、そこの Bot の名前とアバターを読みます。使うのはあなた自身の SSH 設定なので、Orca でのマシン名と `~/.ssh/config` の名前を揃えておく必要があります）。
 - **`workspace:read`**：ワークスペース一覧とサイドバーの選択を読み、どの Bot の画面を出すか決めます。
 - **`workspace:write`**：承認画面では広い権限として出ますが、実際に使うのはペアリング先のアイテムを開く 1 か所だけです（詳細は下）。
 
@@ -121,7 +121,7 @@ Orca の画面から入れるなら、**Settings → Plugins** を開き（無�
 - **読むもの**：ローカルの Orca 用 SQLite データベース 3 つ（`orchestration.db`、`agent-session-domain.db` のメタデータのみ／会話本文は読まない、`bot-items.sqlite`）と、各 Bot の `bot.json`・`avatar.png`。
 - **完全に読み取り専用**：SQLite は付随ファイルも作らない読み取り専用モードで開き、Orca のフォルダには一切書き込みません。書き込むのは、自身のキャッシュ（ペアリング先の名前・アイコン・アイテムのタイトル）とパネルの `localStorage` だけです。
 - **ネット通信・送信・計測なし**：使うのは Node 標準モジュールだけ。外部サーバーへの送信もテレメトリもありません。
-- **ペアリング先への接続は必要なときだけ**：ローカルのメールにペアリング先が出てくる（または以前出てきた）場合にだけ接続し、パネルを閉じている間は新たに接続しません。
+- **ペアリング先への接続は必要なときだけ**：ローカルのメールにペアリング先が出てくる（または以前出てきた）場合にだけ接続し、パネルを閉じている間は新たに接続しません。使うのは Orca 自身のペアリング経路で、`fetchPairedBotAvatarsViaSsh` をオンにしない限り `ssh` は一度も実行しません。
 - **`workspace:write` は 1 動作だけ**：ペアリング先のアイテムへ飛ぶボタンを押したとき、該当ワークスペースを開くためだけに使います。これとは別に、チャットへ飛ぶときは `orca bot chats open … --focus` を実行し、そのチャットを Orca の前面に出します。
 
 <details>
@@ -144,7 +144,7 @@ Orca の `sandboxed-ui` パネルはローカルファイルや SQLite を読め
   - `~/.orca/bots/<bot>/bot.json` — 使うのは `id`、`name`、`avatar`、`avatarColor` だけです。
   - `~/.orca/bots/<bot>/avatar.png` — 760,000 バイト以下のカスタムアイコンのみ。
 - **その他**：`os.userInfo().username`（グループとアイテムにあなたの名前を出すため）、同梱マスコット画像 `src/data/mascots/*.webp`、このプラグイン自身のキャッシュ（下記）。
-- **非表示設定（`hiddenBots`）**：指定した Bot 自身のメッセージ・リストの行・アイテムは、`src/data/access.ts`・`board.ts`・`letters.ts`・`groups.ts` の SQLite クエリ内（`bot_hidden` / `room_hidden` / `owner_hidden`）で本文やタイトルを読む前に除外し、ペアリング先にもその Bot のチャットやアイテムは問い合わせません。ただし下記の `ssh` は、ペアリング先の全 Bot の `bot.json` と `avatar.png` を読みます（ローカルでも、ID と現在の名前を照合するため、`bot.json` だけは読みます）。ほかの Bot 同士のメッセージにその名前が出てくる場合、そのメッセージは書かれたまま表示します。
+- **非表示設定（`hiddenBots`）**：指定した Bot 自身のメッセージ・リストの行・アイテムは、`src/data/access.ts`・`board.ts`・`letters.ts`・`groups.ts` の SQLite クエリ内（`bot_hidden` / `room_hidden` / `owner_hidden`）で本文やタイトルを読む前に除外し、ペアリング先にもその Bot のチャットやアイテムは問い合わせません。ただし、どれを隠すか見分けるために、ペアリング先の全 Bot の名前は取得します。`ssh` をオンにした場合は、全 Bot の `bot.json` と `avatar.png` も読みます（ローカルでも、ID と現在の名前を照合するため、`bot.json` だけは読みます）。ほかの Bot 同士のメッセージにその名前が出てくる場合、そのメッセージは書かれたまま表示します。
 
 </details>
 
@@ -166,7 +166,8 @@ Orca の `sandboxed-ui` パネルはローカルファイルや SQLite を読め
 - `orca bot item show <number> [--after <cursor>] [--environment <host>] --json` — `#番号` を押したときに詳細を取得（最大 10 ページ）。
 - `orca bot chats open <chatId> --bot <name> --focus [--environment <host>] --json` — 元のチャットやアイテムのチャットを開くとき。そのチャットを Orca の前面に出します（ペアリング先のアイテムなら、そのマシン側で）。
 - ペアリング先マシンがある場合のみ：
-  - `orca environment list --json` — `ssh` の前に、メールに出たホスト名が登録済みペアリング先か確認。
+  - `orca environment list --json` — そのマシンに Bot を問い合わせる前に、メールに出たホスト名が登録済みペアリング先か確認。
+  - `orca bot list --environment <host> --json` — ペアリング先 Bot の ID と現在の名前を取得。返ってくるほかの内容は使いません。`fetchPairedBotAvatarsViaSsh` がオンの間は実行せず、名前も `ssh` で読みます。
   - `orca worktree ps --environment <host> --limit 2000 --json` — ペアリング先 Bot のサイドバー用ワークスペース ID を取得。
   - `orca bot chats --bot <name> --environment <host> --all --json` — ペアリング先からのメールの名前が、今あるどの Bot とも一致しないとき。誰かを見分けるために、チャット ID だけを使います。
   - `orca bot item list --bot <name> --all --limit 100 --environment <host> [--cursor <cursor>] --json` — ペアリング先の各 Bot のアイテム情報をキャッシュ。約 1 時間ごと、そこから新しいメールがあれば最短 5 分で。
@@ -180,7 +181,10 @@ Orca の `sandboxed-ui` パネルはローカルファイルや SQLite を読め
 
 - ローカルの `orchestration.db` にペアリング先とのやり取りがなくキャッシュも空なら、**一切接続しません**。パネルを閉じている間は新たに接続しません。
 - `--environment <host>` は上の読み取り・表示コマンドに Orca のペアリング経路を使います。
-- `ssh`（`src/data/ssh.ts`）を使うのは、ペアリング先 Bot の `bot.json`（アバター種別・背景色）と `avatar.png` を返す `orca` コマンドがないためです。実行前に `src/data/roster.ts` がホスト名を厳格な正規表現で検証し、`orca environment list --json` に載っていることも確認します。実行するのは `ssh -o BatchMode=yes -o ConnectTimeout=5 -- <host> <SCRIPT>` で、変数展開のない固定 POSIX `sh` スクリプトが `$HOME/.orca/bots/*/bot.json` とシンボリックリンクではない `avatar.png`（760 KB 以下）だけを読みます（シンボリックリンクはスキップ）。頻度はホストあたり約 1 時間に 1 回で、メールに知らない Bot が出てくると早まります。失敗したときや一部しか読めなかったときは、その後 10 分間は実行しません。開始するのはパネル表示中だけです。
+- ペアリング先にどの Bot がいるかは、ホストあたり約 1 時間に 1 回調べます。メールに知らない Bot が出てくると早まり、失敗したときや一部しか読めなかったときは、その後 10 分間は調べません。初期状態で使うのは `orca bot list` と `orca worktree ps` だけです。
+- **`ssh` は初期状態でオフで、オフの間は一度も実行しません。** オフのときに欠けるのは、ペアリング先の Bot のアバターだけです。アバターを返す `orca` コマンドがないため、代わりに 1 文字を表示します。ほかの機能はすべて使えます。
+- アバターも表示したいときは、プラグインの設定で **Fetch paired bots’ avatars via SSH**（`fetchPairedBotAvatarsViaSsh`）をオンにします。すぐに反映されます。オフにしたときもすぐに反映され、実行中の `ssh` も終了します。それまでに取得したアバターはそのまま表示され、更新はされません。それも消したいときは、Orca を終了してから下記のキャッシュフォルダを削除してください。
+- オンの間は、Bot を調べるときに `orca bot list` の代わりに `ssh`（`src/data/ssh.ts`）を使います。使うのはあなた自身の SSH 設定なので、Orca でのマシン名と `~/.ssh/config` の名前を揃えておく必要があります。`ssh` を起動する関数は 1 つだけで、起動の直前にこの設定を読みます。その前に `src/data/roster.ts` がホスト名を厳格な正規表現で検証し、`orca environment list --json` に載っていることも確認します。実行するのは `ssh -o BatchMode=yes -o ConnectTimeout=5 -- <host> <SCRIPT>` で、変数展開のない固定 POSIX `sh` スクリプトが `$HOME/.orca/bots/*/bot.json` とシンボリックリンクではない `avatar.png`（760 KB 以下）だけを読みます（シンボリックリンクはスキップ）。開始するのはパネル表示中だけです。
 
 </details>
 
@@ -191,8 +195,8 @@ Orca の `sandboxed-ui` パネルはローカルファイルや SQLite を読め
   - macOS: `~/Library/Caches/orca-between-bots/`
   - Linux: `$XDG_CACHE_HOME/orca-between-bots/`（既定 `~/.cache/orca-between-bots/`）
   - Windows: `%LOCALAPPDATA%\orca-between-bots\`
-  - 保存内容：`bots.json`（ペアリング先 Bot の ID・名前・ワークスペース ID・アイコン情報・チャット ID のみ。タイトルや本文なし）、`<sha256>.png`（アップロード済みアイコン、不要ファイルは自動削除）、`cards.json`（ペアリング先アイテムの番号・1 行タイトル・担当 Bot ID・チャット ID・作成/完了時刻）。
-  - **ディスクに書かないもの**：ペアリング先のメッセージ本文（`src/data/remote.ts`）、ペアリング先の要対応質問（`src/data/away-asking.ts`、メモリ上のみ、使うのは最大 150 秒）、およびローカルのメッセージ・アイテムすべて。キャッシュフォルダは消しても自動で取り直します。
+  - 保存内容：`bots.json`（ペアリング先 Bot の ID・名前・ワークスペース ID・アイコン情報・チャット ID のみ。タイトルや本文なし）、`<sha256>.png`（アップロード済みアイコン。取得するのは `ssh` がオンのときだけ、不要ファイルは自動削除）、`cards.json`（ペアリング先アイテムの番号・1 行タイトル・担当 Bot ID・チャット ID・作成/完了時刻）。
+  - **ディスクに書かないもの**：ペアリング先のメッセージ本文（`src/data/remote.ts`）、ペアリング先の要対応質問（`src/data/away-asking.ts`、メモリ上のみ、使うのは最大 150 秒）、およびローカルのメッセージ・アイテムすべて。キャッシュフォルダは消しても自動で取り直します（アバターは `ssh` がオンのときだけ）。
   - エラーは Orca のプラグインログに書かれ、ペアリング先の名前が含まれることがあります。
 - **パネルの `localStorage`**（フレーム内で有効な場合のみ）：`between-bots.me`（最後に見ていた Bot）と `between-bots.avatar:<bot>`（96×96 WebP サムネイル）。
 
@@ -216,7 +220,7 @@ await orca.host.call('workspace.open', { workspaceId: now.home })
 
 - **ワーカー**：実行時依存パッケージゼロ。Node 標準モジュール（`child_process`、`crypto`、`fs`、`os`、`path`、`sqlite`、`url`）だけを import し、`http` / `https` / `net` / `tls` / `dns` / `fetch` / `WebSocket` は使いません。
 - **パネル**：`src/panel/index.html` が読み込むのはインライン CSS と `./main.ts` だけ（アイコンは `data:` URL）で、`fetch`・`XMLHttpRequest`・`WebSocket` は使いません。デスクトップ版では Orca もプラグインのパネルのネットワークを閉じています（[公式プラグインガイド](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md#files-and-assets)）。メッセージ内の `http(s)` と `mailto` のリンクは、あなたがクリックしたときだけ `orca.shell.openExternal` で開きます。
-- **送信・計測なし**：外部サーバーへの送信もテレメトリもありません。外へ出るのは、ペアリング機能を使う場合に自分のペアリング先マシンへ送る問い合わせとチャットを開く要求だけで、`orca --environment` と `ssh` を使います。
+- **送信・計測なし**：外部サーバーへの送信もテレメトリもありません。外へ出るのは、ペアリング機能を使う場合に自分のペアリング先マシンへ送る問い合わせとチャットを開く要求だけです。使うのは `orca --environment` で、`ssh` はオンにした場合だけ使います。
 
 </details>
 

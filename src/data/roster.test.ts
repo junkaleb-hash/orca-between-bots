@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { ConversationList } from '../protocol.ts'
 import { HOST, minute, told, World, type Chat, type CloudBot, type Person, type Worker } from './fixture.ts'
-import { parseBots, sshArguments } from './ssh.ts'
+import { fetchBots, parseBots, sshArguments } from './ssh.ts'
 
 const chatId = (n: number) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
 const from = (n: number) => `orca_session_id:${chatId(n)}`
@@ -13,10 +14,17 @@ const called = (name: string): Person => ({ id: 'only the paired computer knows'
 const PNG = new Uint8Array([1, 2, 3])
 const hour = 60 * 60_000
 const VISIT = ['environments', `ssh ${HOST}`, `homes ${HOST}`]
+const visit = (ssh: boolean) => (ssh ? VISIT : ['environments', `list ${HOST}`, `homes ${HOST}`])
+
+/** What does not depend on pictures works the same without `ssh`. */
+function eitherWay(title: string, run: (t: TestContext, ssh: boolean) => Promise<void>): void {
+  for (const ssh of [true, false]) test(`${title}, ${ssh ? 'with' : 'without'} ssh`, (t) => run(t, ssh))
+}
 
 type Scene = { w: World; here: Chat; worker: Worker }
-function scene(t: TestContext, bots: readonly CloudBot[]): Scene {
+function scene(t: TestContext, bots: readonly CloudBot[], ssh = true): Scene {
   const w = new World()
+  w.ssh = ssh
   t.after(() => w.close())
   w.clouds.set(HOST, bots)
   return { w, here: w.chat(w.bot('青石')), worker: w.open({ waitMs: 60 }) }
@@ -124,15 +132,15 @@ test('a new name that no letter has is found through the chats', async (t) => {
   assert.doesNotMatch(readFileSync(join(w.cacheDir, 'bots.json'), 'utf8'), /机密|封/)
 })
 
-test('a new unknown name is looked up at once', async (t) => {
-  const { w, here, worker } = scene(t, [{ id: '1', name: '今名', avatar: 'mascot:A1', chats: [chatId(2)] }])
+eitherWay('a new unknown name is looked up at once', async (t, ssh) => {
+  const { w, here, worker } = scene(t, [{ id: '1', name: '今名', avatar: 'mascot:A1', chats: [chatId(2)] }], ssh)
   w.letterFromCloud(called('今名'), from(1), here, 0, '第一封')
   await watch(worker)
   const { length } = w.visits
   assert.equal(length, 3)
   w.letterFromCloud(called('旧名'), from(2), here, 1, '第二封')
   await watch(worker)
-  assert.deepEqual(w.visits.slice(length), [...VISIT, 'chats 今名'])
+  assert.deepEqual(w.visits.slice(length), [...visit(ssh), 'chats 今名'])
   assert.equal(away(await list(worker)).length, 1)
 })
 
@@ -198,11 +206,11 @@ test('without a waiting panel nothing is started', async (t) => {
 test('one computer is asked once at a time', async (t) => {
   const { w, here, worker } = scene(t, [{ id: '1', name: '远山', avatar: 'mascot:A1' }])
   w.letterFromCloud(called('远山'), from(1), here, 0, '一封信')
-  const visit = w.onVisit
+  const arrived = w.onVisit
   let arrive = () => {}
-  w.onVisit = async (host) => {
+  w.onVisit = async (host, signal) => {
     await new Promise<void>((resolve) => (arrive = resolve))
-    return visit(host)
+    return arrived(host, signal)
   }
   await Promise.all([watch(worker), watch(worker)])
   assert.equal((await watch(worker)).changed, false, 'the list does not wait for it')
@@ -211,8 +219,8 @@ test('one computer is asked once at a time', async (t) => {
   assert.deepEqual((await watch(worker)).answer.bots[`远山@${HOST}`]?.avatarVersion === null, false)
 })
 
-test('only computers this one is paired with are visited', async (t) => {
-  const { w, here, worker } = scene(t, [])
+eitherWay('only computers this one is paired with are visited', async (t, ssh) => {
+  const { w, here, worker } = scene(t, [], ssh)
   for (const [i, host] of ['stranger', '-oProxyCommand=x', 'me@cloud-lab', 'cloud lab'].entries()) {
     w.clouds.set(host, [{ id: '1', name: '远山', avatar: 'mascot:A1' }])
     w.letterFromCloud(called('远山'), from(i + 1), here, i, '一封信', host)
@@ -222,11 +230,11 @@ test('only computers this one is paired with are visited', async (t) => {
   assert.deepEqual(w.visits, ['environments'], 'for the stranger, whose name at least is a possible one')
 })
 
-test('a hidden bot is hidden by the name it has now, and its chats are never listed', async (t) => {
+eitherWay('a hidden bot is hidden by the name it has now, and its chats are never listed', async (t, ssh) => {
   const { w, here, worker } = scene(t, [
     { id: '1', name: '影子（Shadow）', avatar: 'mascot:A1', chats: [chatId(5)] },
     { id: '2', name: '今名', avatar: 'mascot:B1', chats: [chatId(1)] }
-  ])
+  ], ssh)
   w.letterFromCloud(called('旧名'), from(1), here, 0, '改名前的信')
   w.letterFromCloud(called('影子'), from(5), here, 1, '机密')
   worker.hide('影子')
@@ -354,7 +362,7 @@ test('each workspace that is a bot\'s home says whose, here', async (t) => {
   assert.equal((await list(worker)).homes['folder:s'], shadow.id)
 })
 
-test("each workspace that is a bot's home says whose, on a paired computer", async (t) => {
+eitherWay("each workspace that is a bot's home says whose, on a paired computer", async (t, ssh) => {
   const bots: CloudBot[] = [
     { id: '1', name: '今名', avatar: 'mascot:A1', chats: [chatId(1), chatId(2)], home: 'folder:1' },
     // It took a name that another had, and its folder is no hint of who it is.
@@ -362,7 +370,7 @@ test("each workspace that is a bot's home says whose, on a paired computer", asy
     { id: '3', name: '影子', avatar: null, home: 'folder:3' },
     { id: '4', name: '没有家', avatar: null }
   ]
-  const { w, here, worker } = scene(t, bots)
+  const { w, here, worker } = scene(t, bots, ssh)
   w.letterFromCloud(called('初名'), from(1), here, 0, '第一封')
   w.letterFromCloud(called('二名'), from(2), here, 1, '第二封')
   worker.hide('影子')
@@ -372,7 +380,7 @@ test("each workspace that is a bot's home says whose, on a paired computer", asy
   assert.deepEqual(answer.homes, { 'folder:1': `初名@${HOST}`, 'folder:2': quiet, 'folder:3': null })
   assert.deepEqual([answer.bots[`初名@${HOST}`]?.name, answer.bots[quiet]?.name, answer.bots[quiet]?.host], ['今名', '没写过信', HOST])
   assert.deepEqual(Object.values(answer.bots).map(({ name }) => name).sort(), ['今名', '没写过信', '青石'].sort())
-  assert.deepEqual((await worker.request('avatar.get', { bot: quiet }))?.tile, '#b3dbf4')
+  assert.equal((await worker.request('avatar.get', { bot: quiet }))?.tile, ssh ? '#b3dbf4' : undefined)
 
   // Renamed before its first letter, it is still the same.
   w.clouds.set(HOST, bots.map((bot) => (bot.id === '2' ? { ...bot, name: '开口了' } : bot)))
@@ -396,8 +404,8 @@ test("each workspace that is a bot's home says whose, on a paired computer", asy
 })
 
 /** Two letters from the cloud: one from a bot that is there, and one from a bot that may not be. */
-function pair(t: TestContext, bots: readonly CloudBot[]): Scene & { shown: () => Promise<string[]> } {
-  const made = scene(t, bots)
+function pair(t: TestContext, bots: readonly CloudBot[], ssh: boolean): Scene & { shown: () => Promise<string[]> } {
+  const made = scene(t, bots, ssh)
   const { w, here, worker } = made
   w.letterFromCloud(called('远山'), from(1), here, 0, '远山的信')
   w.letterFromCloud(called('旧友'), from(2), here, 1, '旧友的信')
@@ -408,8 +416,8 @@ const FAR: CloudBot = { id: '1', name: '远山', chats: [chatId(1)] }
 const FRIEND: CloudBot = { id: '2', name: '旧友', chats: [chatId(2)] }
 const both = ['旧友', '远山'].sort()
 
-test('a bot deleted on its computer is gone, with all of its conversations', async (t) => {
-  const { w, worker, shown } = pair(t, [FAR])
+eitherWay('a bot deleted on its computer is gone, with all of its conversations', async (t, ssh) => {
+  const { w, worker, shown } = pair(t, [FAR], ssh)
   const before = await list(worker)
   assert.deepEqual(away(before).map(([, { name }]) => name).sort(), both, 'shown until the list is there')
   const { answer, changed } = await watch(worker)
@@ -434,7 +442,7 @@ test('a bot deleted on its computer is gone, with all of its conversations', asy
   w.clock += hour
   const { length } = w.visits
   assert.deepEqual(await shown(), ['远山'])
-  assert.deepEqual(w.visits.slice(length), VISIT, 'no chat is listed again for it')
+  assert.deepEqual(w.visits.slice(length), visit(ssh), 'no chat is listed again for it')
 
   // Restored, under a name that only its chats connect with the letters.
   w.clouds.set(HOST, [FAR, { ...FRIEND, name: '新友' }])
@@ -444,8 +452,8 @@ test('a bot deleted on its computer is gone, with all of its conversations', asy
   assert.deepEqual(away(back).map(([, { name }]) => name).sort(), ['新友', '远山'].sort())
 })
 
-test('a bot is only deleted when a whole list says so', async (t) => {
-  const { w, shown } = pair(t, [])
+eitherWay('a bot is only deleted when a whole list says so', async (t, ssh) => {
+  const { w, shown } = pair(t, [], ssh)
   const steps: [string, readonly CloudBot[] | null][] = [
     ['never reached', null],
     ['one record is half written', [FAR, { ...FRIEND, isHalf: true }]],
@@ -472,8 +480,8 @@ test('a bot is only deleted when a whole list says so', async (t) => {
   assert.deepEqual(await shown(), ['远山'])
 })
 
-test('a new name, or one that could be several, is not deleted', async (t) => {
-  const { w, here, shown } = pair(t, [FAR, { ...FRIEND, name: '新友' }])
+eitherWay('a new name, or one that could be several, is not deleted', async (t, ssh) => {
+  const { w, here, shown } = pair(t, [FAR, { ...FRIEND, name: '新友' }], ssh)
   assert.deepEqual(await shown(), ['新友', '远山'].sort())
   w.letterFromCloud(called('双子'), from(8), here, 2, '是哪一个')
   w.clouds.set(HOST, [FAR, FRIEND, { id: '5', name: '双子（一）' }, { id: '6', name: '双子（二）' }])
@@ -484,8 +492,8 @@ test('a new name, or one that could be several, is not deleted', async (t) => {
   assert.equal(w.visits.length, length, 'nor asked about again and again')
 })
 
-test('without a chat, only a bot that was known by its id can be found deleted', async (t) => {
-  const { w, here, shown } = pair(t, [FAR, FRIEND, { id: '4', name: '跑者' }])
+eitherWay('without a chat, only a bot that was known by its id can be found deleted', async (t, ssh) => {
+  const { w, here, shown } = pair(t, [FAR, FRIEND, { id: '4', name: '跑者' }], ssh)
   w.letterFromCloud(called('跑者'), 'run:run_1', here, 2, '用 Run 写的')
   w.letterFromCloud(called('过客'), 'run:run_2', here, 3, '也用 Run 写的')
   assert.deepEqual(await shown(), [...both, '跑者', '过客'].sort())
@@ -502,8 +510,8 @@ test('without a chat, only a bot that was known by its id can be found deleted',
   assert.deepEqual(await shown(), [...both, '过客'].sort(), 'still, though its id is long forgotten')
 })
 
-test('a first letter that is newer than the list is shown, and the list fetched again', async (t) => {
-  const { w, here, worker, shown } = pair(t, [FAR])
+eitherWay('a first letter that is newer than the list is shown, and the list fetched again', async (t, ssh) => {
+  const { w, here, worker, shown } = pair(t, [FAR], ssh)
   assert.deepEqual(await shown(), ['远山'])
   const { length } = w.visits
   w.letterFromCloud(called('新来的'), from(3), here, 6, '第一封')
@@ -513,7 +521,7 @@ test('a first letter that is newer than the list is shown, and the list fetched 
   w.clouds.set(HOST, [FAR, FRIEND, { id: '3', name: '新来的', avatar: 'mascot:A1' }])
   assert.deepEqual(away(await list(worker)).map(([, { name }]) => name).sort(), [...both, '新来的'].sort())
   assert.deepEqual(await shown(), [...both, '新来的'].sort())
-  assert.deepEqual(w.visits.slice(length), VISIT)
+  assert.deepEqual(w.visits.slice(length), visit(ssh))
 
   // A letter dated later than the list proves that its bot was there after it.
   w.letterFromCloud(called('来自明天'), from(4), here, 24 * 60, '时钟不准')
@@ -525,16 +533,16 @@ test('a first letter that is newer than the list is shown, and the list fetched 
   assert.equal((await shown()).includes('来自明天'), false)
 })
 
-test('the last bot of a computer can be deleted too, but not before its last letter', async (t) => {
-  const { w, here, shown } = pair(t, [])
+eitherWay('the last bot of a computer can be deleted too, but not before its last letter', async (t, ssh) => {
+  const { w, here, shown } = pair(t, [], ssh)
   w.letterFromCloud(called('旧友'), from(2), here, 10, '更晚的信')
   assert.deepEqual(await shown(), ['旧友'])
   w.clock += hour
   assert.deepEqual(await shown(), [])
 })
 
-test('a hidden bot, whose chats stay unlisted, keeps no deleted one in sight', async (t) => {
-  const { w, worker, shown } = pair(t, [FAR, { id: '3', name: '影子', chats: [chatId(2)] }])
+eitherWay('a hidden bot, whose chats stay unlisted, keeps no deleted one in sight', async (t, ssh) => {
+  const { w, worker, shown } = pair(t, [FAR, { id: '3', name: '影子', chats: [chatId(2)] }], ssh)
   worker.hide('影子')
   assert.deepEqual(await shown(), ['远山'])
   assert.deepEqual(w.visits.slice(3), ['chats 远山'])
@@ -544,8 +552,8 @@ test('a hidden bot, whose chats stay unlisted, keeps no deleted one in sight', a
   assert.deepEqual(await shown(), ['影子', '远山'].sort())
 })
 
-test('a deleted bot from a paired computer leaves the group but not its words', async (t) => {
-  const { w, here, worker, shown } = pair(t, [FAR])
+eitherWay('a deleted bot from a paired computer leaves the group but not its words', async (t, ssh) => {
+  const { w, here, worker, shown } = pair(t, [FAR], ssh)
   const member = (name: string, n: number) => ({ environmentId: 'env', botId: name, chatSessionId: chatId(n), computer: HOST, joinedAfter: 0, name, avatar: null, agent: 'claude' })
   const other = w.bot('小满')
   const group = w.group([w.seat(here.bot), w.seat(other)], { remoteMembers: [member('远山', 1), member('旧友', 2)] })
@@ -557,4 +565,141 @@ test('a deleted bot from a paired computer leaves the group but not its words', 
   const { messages } = await worker.request('conversation.read', { id: room.id, before: null, limit: 9 })
   assert.deepEqual(messages.map(({ from: key, brief }) => [key && bots[key]?.name, brief]), [[null, '都说一下。'], ['旧友', '旧友说的话。']])
   assert.equal(conversations.length, 2)
+})
+
+const shipped = JSON.parse(readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; type: string; default: unknown }[] } }
+const saved = (w: World) => JSON.parse(readFileSync(join(w.cacheDir, 'bots.json'), 'utf8')) as { hosts: Record<string, { fetchedAt: number; pictures?: boolean }> }
+
+test('as it is shipped, it never starts ssh', async (t) => {
+  const setting = shipped.contributes.settings.find(({ key }) => key === 'fetchPairedBotAvatarsViaSsh') ?? assert.fail()
+  assert.deepEqual([setting.type, setting.default], ['boolean', false])
+  const bots: CloudBot[] = [{ id: '1', name: '今名', avatar: 'upload:x', png: PNG, chats: [chatId(1), chatId(2)] }]
+  const { w, here, worker } = scene(t, bots, setting.default === true)
+  const started = () => w.visits.filter((one) => one.startsWith('ssh'))
+  w.letterFromCloud(called('今名'), from(1), here, 0, '第一封')
+
+  await watch(worker)
+  assert.deepEqual(w.visits, visit(false), 'the first time it is opened')
+  assert.deepEqual(await faces(worker), [['今名', null, null]], 'a letter in place of the picture')
+  w.letterFromCloud(called('旧名'), from(2), here, 1, '第二封')
+  await watch(worker)
+  assert.deepEqual(w.visits.slice(3), [...visit(false), 'chats 今名'], 'a new name')
+  w.clouds.delete(HOST)
+  w.clock += hour
+  await watch(worker)
+  w.clouds.set(HOST, bots)
+  w.clock += 10 * 60_000
+  await watch(worker)
+  assert.deepEqual(w.visits.slice(7), [...visit(false), ...visit(false)], 'a second try')
+  worker.hide('旁人')
+  await watch(worker)
+  worker.allowSsh(false)
+  await watch(worker)
+  assert.deepEqual(started(), [], 'other settings')
+
+  // As version 1.0.1 left it, also when it is too old, or damaged.
+  const { fetchedAt, pictures: _pictures, ...rest } = saved(w).hosts[HOST] ?? assert.fail()
+  for (const content of [{ ...rest, fetchedAt }, { ...rest, fetchedAt: 0 }, {}]) {
+    writeFileSync(join(w.cacheDir, 'bots.json'), JSON.stringify({ format: 2, hosts: { [HOST]: content } }))
+    await watch(w.open({ waitMs: 60 }))
+  }
+  // A setting that cannot be read allows nothing.
+  w.ssh = undefined
+  w.clock += hour
+  const { length } = w.visits
+  await watch(worker)
+  assert.deepEqual(w.visits.slice(length), visit(false))
+  assert.deepEqual(started(), [])
+})
+
+test('ssh itself is behind the setting', { skip: process.platform === 'win32' }, async (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'between-bots-ssh-'))
+  const path = process.env['PATH']
+  t.after(() => {
+    process.env['PATH'] = path
+    rmSync(bin, { recursive: true, force: true })
+  })
+  writeFileSync(join(bin, 'ssh'), `#!/bin/sh\necho started >> '${join(bin, 'log')}'\necho answer\n`, { mode: 0o755 })
+  process.env['PATH'] = `${bin}:${path}`
+  const starts = () => (existsSync(join(bin, 'log')) ? readFileSync(join(bin, 'log'), 'utf8').split('\n').length - 1 : 0)
+  const { signal } = new AbortController()
+  await assert.rejects(fetchBots(HOST, () => Promise.resolve(false), signal), /switched off/)
+  await assert.rejects(fetchBots(HOST, () => Promise.reject(new Error('no settings')), signal), /no settings/)
+  await assert.rejects(fetchBots(HOST, () => Promise.resolve(true), AbortSignal.abort()))
+  assert.equal(starts(), 0)
+  assert.equal(await fetchBots(HOST, () => Promise.resolve(true), signal), 'answer\n')
+  assert.equal(starts(), 1)
+})
+
+test('switching ssh on or off counts at once', async (t) => {
+  const bots: CloudBot[] = [{ id: '1', name: '远山', avatar: 'upload:x', png: PNG }]
+  const { w, here, worker } = scene(t, bots, false)
+  w.letterFromCloud(called('远山'), from(1), here, 0, '一封信')
+  await watch(worker)
+  assert.deepEqual(await faces(worker), [['远山', null, null]])
+
+  // While the panel waits, and without another reason to look.
+  const during = async (isAllowed: boolean) => {
+    const { length } = w.visits
+    const { revision } = await list(worker)
+    const waiting = worker.request('conversations.wait', { since: revision })
+    worker.allowSsh(isAllowed)
+    await waiting
+    return w.visits.slice(length)
+  }
+  assert.deepEqual(await during(true), VISIT)
+  assert.deepEqual(await faces(worker), [['远山', UPLOAD, null]])
+
+  // What was fetched stays as it was, and only the name is kept up to date.
+  w.clouds.set(HOST, [{ id: '1', name: '高山', avatar: 'mascot:A1' }])
+  assert.deepEqual(await during(false), [], 'the list is fresh')
+  w.clock += hour
+  await watch(worker)
+  assert.deepEqual(await faces(worker), [['高山', UPLOAD, null]])
+  assert.deepEqual(await faces(w.open()), [['高山', UPLOAD, null]])
+  assert.equal(saved(w).hosts[HOST]?.pictures, false)
+  assert.deepEqual(await during(true), VISIT)
+  assert.deepEqual(await faces(worker), [['高山', MASCOT, '#b3dbf4']])
+
+  // A failure is no reason to wait after switching.
+  w.onVisit = () => Promise.reject(new Error('Could not resolve hostname'))
+  w.clock += hour
+  await watch(worker)
+  assert.deepEqual(await during(false), visit(false))
+})
+
+test('switching ssh off ends one that is running', async (t) => {
+  const { w, here, worker } = scene(t, [{ id: '1', name: '今名', avatar: 'mascot:A1', chats: [chatId(1)] }])
+  w.letterFromCloud(called('旧名'), from(1), here, 0, '一封信')
+  let ended = false
+  w.onVisit = (_host, signal) =>
+    new Promise((_resolve, reject) =>
+      signal.addEventListener('abort', () => {
+        ended = true
+        reject(new Error('aborted'))
+      })
+    )
+  await watch(worker)
+  const { revision } = await list(worker)
+  const waiting = worker.request('conversations.wait', { since: revision })
+  worker.allowSsh(false)
+  await waiting
+  assert.equal(ended, true)
+  assert.deepEqual(w.visits, [...VISIT, ...visit(false), 'chats 今名'])
+  assert.deepEqual(await faces(worker), [['今名', null, null]])
+  assert.deepEqual(w.logs, [])
+})
+
+test('without ssh, a home is found by the name of its bot', async (t) => {
+  const { w, here, worker } = scene(t, [{ id: '1', name: '甲', home: 'folder:1', dir: 'x' }, { id: '2', name: '乙', home: 'folder:2', dir: 'y' }], false)
+  w.letterFromCloud(called('甲'), from(1), here, 0, '一封信')
+  const homes = async () => {
+    w.clock += hour
+    const { answer } = await watch(worker)
+    return Object.entries(answer.homes).map(([home, key]) => [home, key && answer.bots[key]?.name]).sort()
+  }
+  assert.deepEqual(await homes(), [['folder:1', '甲'], ['folder:2', '乙']])
+  // Two of one name keep the homes that are known, and a third is not guessed.
+  w.clouds.set(HOST, [{ id: '1', name: '甲', home: 'folder:1' }, { id: '2', name: '甲', home: 'folder:2' }, { id: '3', name: '甲', home: 'folder:3' }])
+  assert.deepEqual(await homes(), [['folder:1', '甲'], ['folder:2', '甲']])
 })

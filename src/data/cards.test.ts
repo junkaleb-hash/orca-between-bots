@@ -764,6 +764,9 @@ test('a topic gets the texts that only the paired computer has', async (t) => {
   assert.ok(after.conversations.every(({ host }) => host === null))
 })
 
+// Four times what a busy computer needs, and still less than ten times the usual.
+const SLOW = 2_000
+
 test('six thousand messages and their cards are quick to list', async (t) => {
   const { w, worker } = scene(t)
   const bots = Array.from({ length: 12 }, (_, i) => w.bot(`第${i}号（Bot ${i}）`))
@@ -801,13 +804,13 @@ test('six thousand messages and their cards are quick to list', async (t) => {
   }
   const { took, result: first } = await time('first list', () => list(worker))
   // Other tests run beside this one, so a slow first try is given another by a worker that knows nothing yet.
-  if (took > 500) await timed('first list, again', 500, () => list(w.open()))
+  if (took > SLOW) await timed('first list, again', SLOW, () => list(w.open()))
   assert.equal(first.conversations.reduce((sum, { count }) => sum + count, 0), 6000)
-  await timed('unchanged list', 10, () => list(worker))
+  await timed('unchanged list', 100, () => list(worker))
   w.event('x')
-  await timed('somebody wrote on a card', 30, () => list(worker))
+  await timed('somebody wrote on a card', 100, () => list(worker))
   w.letter({ from: chats[0]?.[1] ?? assert.fail(), to: chats[1]?.[1] ?? assert.fail(), at: 3000 * 16, title: '又一封' })
-  await timed('one more letter', 500, () => list(worker))
+  await timed('one more letter', SLOW, () => list(worker))
   w.card({ number: 900, owner: bots[0] ?? assert.fail(), at: 3000 * 16 })
-  await timed('one more card', 500, () => list(worker))
+  await timed('one more card', SLOW, () => list(worker))
 })

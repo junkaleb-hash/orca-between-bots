@@ -25,7 +25,8 @@ const MAX_BRIEFS = 100
 export function start(orca: OrcaWorkerApi, env: Environment): void {
   const log = (message: string) => orca.log(message)
   const homes = createHomes(async () => (await orca.host.call('workspace.list')).workspaces, env.now, log)
-  const roster = createRoster(env, () => recheck(), log)
+  const maySsh = async () => (await orca.settings.get('fetchPairedBotAvatarsViaSsh')) === true
+  const roster = createRoster(env, maySsh, () => recheck(), log)
   const awayBoard = createAwayBoard(env, roster, () => recheck(), log)
   const mailroom = createMailroom(env, roster, createBoard(env.itemsDb), awayBoard, homes, async () => {
     const names = await orca.settings.get('hiddenBots')
@@ -139,7 +140,8 @@ export function start(orca: OrcaWorkerApi, env: Environment): void {
   }
 
   orca.settings.onDidChange(({ key }) => {
-    if (key === 'hiddenBots') recheck()
+    if (key === 'fetchPairedBotAvatarsViaSsh') roster.restart()
+    if (key === 'fetchPairedBotAvatarsViaSsh' || key === 'hiddenBots') recheck()
   })
 
   orca.panels.handle('conversations.list', async () => {
