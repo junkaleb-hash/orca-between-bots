@@ -119,10 +119,10 @@ orca plugin install "$REPO" --approve <fingerprint>
 
 - **为什么必须是 `trusted-worker`**：Orca 还没有插件 API 提供 Bot 之间的消息、群聊、事项或 Bot 头像，只能用 Node.js 后台直接读。没有构建步骤，也没有任何运行时 npm 依赖，Orca 直接跑 `src/` 里的源码。
 - **读哪些本地数据**：只读 Orca 的三个本地 SQLite 库（`orchestration.db`、`agent-session-domain.db` 只读元数据、不读聊天正文、`bot-items.sqlite`）以及每只 Bot 的 `bot.json` 和 `avatar.png`。
-- **全部只读**：每个 SQLite 都以只读且不建旁文件的方式打开，绝不改动 Orca 的任何目录或会话。
+- **全部只读**：每个 SQLite 都以只读且不建旁文件的方式打开，插件从不往 Orca 的目录里写。它自己只写两处：自己的缓存（存配对电脑上的名字、头像和事项标题）和面板的 `localStorage`。
 - **不联网、不上传、没有统计**：只用 Node 内置模块，不连外部服务器，没有埋点。
-- **只在有往来时连配对电脑**：本机邮件里没有配对电脑就完全不连，面板关着也不连。
-- **`workspace:write` 只做一件事**：点配对电脑的事项跳转时，用来打开那只 Bot 的工作区。
+- **只在有往来时连配对电脑**：本机邮件里现在或以前有配对电脑才会连，面板关着时不会发起。
+- **`workspace:write` 只做一件事**：点配对电脑的事项跳转时，用来打开那只 Bot 的工作区。另外，点击去聊天会跑 `orca bot chats open … --focus`，把那个聊天切到 Orca 前面，不走这个权限。
 
 <details>
 <summary>为什么必须是 <code>trusted-worker</code></summary>
@@ -141,10 +141,10 @@ Orca 的 `sandboxed-ui` 面板不能读本地文件、不能开 SQLite，也不�
   - `agent-session-domain.db`：只读 `agent_session_records` 里的 `launchDirectory` 和 `conversationName`，把聊天 ID 对应到所属 Bot 并识别主聊；**不读**聊天正文或提示词。
   - `bot-items.sqlite`（仅面板打开时监听 `bot-items.sqlite-wal`）：读 `items` 与 `item_events`，用于匹配 `#编号`、把三只以上 Bot 的同一事项聚成群、标出 `needs_you` 事项。
 - **本机 Bot 目录**（`~/.orca/bots/`）：
-  - `~/.orca/bots/<bot>/bot.json`：只读 `id`、`name`、`avatar`、`avatarColor`。
+  - `~/.orca/bots/<bot>/bot.json`：只用其中的 `id`、`name`、`avatar`、`avatarColor`。
   - `~/.orca/bots/<bot>/avatar.png`：只读不超过 760,000 字节的自定义头像。
-- **其他本地读取**：`os.userInfo().username`（群聊里标注你自己的发言）和插件自带的 Orca 吉祥物图 `src/data/mascots/*.webp`。
-- **不显示的 Bot（`hiddenBots`）**：设进来的 Bot，它们自己的信、列表里的那一行和事项卡片会在 SQLite 查询里（`src/data/access.ts`、`board.ts`、`letters.ts`、`groups.ts` 中的 `bot_hidden`、`room_hidden`、`owner_hidden`）先滤掉，不读它们的正文、事项标题和问题，也不向配对电脑查它们（仍会读 `bot.json` 里的 `id` 和当前 `name`，用来识别该滤掉谁）。另外两只 Bot 之间的信里写到它们的名字，那封信照原样显示。
+- **其他本地读取**：`os.userInfo().username`（在群聊和事项里显示你的名字）、插件自带的 Orca 吉祥物图 `src/data/mascots/*.webp`，以及插件自己的缓存（见下文）。
+- **不显示的 Bot（`hiddenBots`）**：设进来的 Bot，它们自己的信、列表里的那一行和事项卡片会在 SQLite 查询里（`src/data/access.ts`、`board.ts`、`letters.ts`、`groups.ts` 中的 `bot_hidden`、`room_hidden`、`owner_hidden`）先滤掉，不读它们的正文、事项标题和问题，也不向配对电脑查它们的聊天和事项；但下文的 `ssh` 仍会读那边每只 Bot 的 `bot.json` 和 `avatar.png`（本机也仍会读 `bot.json` 里的 `id` 和当前 `name`，用来识别该滤掉谁）。另外两只 Bot 之间的信里写到它们的名字，那封信照原样显示。
 
 </details>
 
@@ -152,9 +152,9 @@ Orca 的 `sandboxed-ui` 面板不能读本地文件、不能开 SQLite，也不�
 <summary>全部只读，怎么保证的</summary>
 
 - `src/data/store.ts` 用 Node 内置 `DatabaseSync(..., { readOnly: true })` 打开每个 SQLite，并带只读 URI 参数：有 `-wal` 时用 `mode=ro&readonly_shm=1`（禁止 SQLite 创建 `-shm` 旁文件），没有 `-wal` 时用 `mode=ro&immutable=1`（不碰任何旁文件）。
-- `src/` 下没有任何 `INSERT`、`UPDATE`、`DELETE` 或建表语句；每次读取在只读事务（`BEGIN`）里完成后立刻在 `finally` 里关闭句柄，不长占连接。
+- `src/` 下除了测试，没有任何 `INSERT`、`UPDATE`、`DELETE` 或建表语句；每次读取在只读事务（`BEGIN`）里完成后立刻在 `finally` 里关闭句柄，不长占连接。
 - 读取 `~/.orca/bots/` 只调 `readdirSync`、`statSync`、`readFileSync`，从不写 Orca 目录。
-- 面板关掉或切到后台时（`src/panel/main.ts`、`src/data/watch.ts`），文件监听、定时器和配对电脑轮询全部停掉。
+- 面板关掉或切到后台时（`src/panel/main.ts`、`src/data/watch.ts`），文件监听、定时器和配对电脑轮询全部停掉；已经在跑的那次查询可能会跑完。
 
 </details>
 
@@ -164,23 +164,23 @@ Orca 的 `sandboxed-ui` 面板不能读本地文件、不能开 SQLite，也不�
 全部通过 `src/data/orca-cli.ts` 里的 `child_process.execFile` 传参数数组执行（不走 shell，12 秒超时）：
 
 - `orca bot item show <number> [--after <cursor>] [--environment <host>] --json`：点 `#编号` 时拉最新进展和待定问题（最多翻 10 页）。
-- `orca bot chats open <chatId> --bot <name> --focus [--environment <host>] --json`：点跳去聊天或打开事项聊天时执行。
+- `orca bot chats open <chatId> --bot <name> --focus [--environment <host>] --json`：点跳去聊天或打开事项聊天时执行，会把那个聊天切到 Orca 前面；配对电脑的事项则是在那台电脑上切。
 - 仅在有配对电脑往来时才会运行：
   - `orca environment list --json`：在 `ssh` 前核对邮件里的主机名确实是你已配对的电脑。
   - `orca worktree ps --environment <host> --limit 2000 --json`：查配对电脑上 Bot 在侧栏里的工作区 ID。
-  - `orca bot chats --bot <name> --environment <host> --all --json`：仅在需要把改过名的配对 Bot 认成同一只时拉聊天 ID 列表（不含标题与正文）。
-  - `orca bot item list --bot <name> --all --limit 100 --environment <host> [--cursor <cursor>] --json`：缓存配对电脑的事项元数据。
-  - `orca bot item list --bot <name> --status needs-you --limit 100 --environment <host> --json`：面板打开时每 60 秒问一次，只查往来里提到的配对 Bot。
-  - `orca orchestration inbox --environment <host> --terminal <handle> --full --json`：点开只存在配对电脑上的对话或消息时，按需拉取原文。
+  - `orca bot chats --bot <name> --environment <host> --all --json`：那边来信用的名字现在没有 Bot 叫时执行，只用其中的聊天 ID 来认出是谁。
+  - `orca bot item list --bot <name> --all --limit 100 --environment <host> [--cursor <cursor>] --json`：缓存那边各只 Bot 的事项元数据，约每小时一次，那边有新信时最快隔 5 分钟。
+  - `orca bot item list --bot <name> --status needs-you --limit 100 --environment <host> --json`：面板打开时每 60 秒问一次，只问往来涉及的事项所属的配对 Bot。
+  - `orca orchestration inbox --environment <host> --terminal <handle> --full --json`：拉取只存在配对电脑上的原文，时机是点开那段对话或消息时，以及显示列表时为每行的最后一条去取。命令返回那个聊天的整个收件箱，只把缺的原文留在内存里。
 
 </details>
 
 <details>
 <summary>什么时候会连配对的电脑（<code>--environment</code> 与 <code>ssh</code>）</summary>
 
-- 本机 `orchestration.db` 里没有配对电脑往来（且缓存为空）时，**完全不会连**；面板关着的时候也**不会连**。
+- 本机 `orchestration.db` 里没有配对电脑往来（且缓存为空）时，**完全不会连**；面板关着时不会发起任何连接。
 - `--environment <host>` 走 Orca 自己的配对通道执行上面的只读和打开命令。
-- 用到 `ssh`（`src/data/ssh.ts`）只是因为目前没有 `orca` 命令能拿到配对电脑上 Bot 的 `bot.json` 头像配色和 `avatar.png`。调用前，`src/data/roster.ts` 先用严格正则校主机名，再核对它确实在 `orca environment list --json` 里。命令固定为 `ssh -o BatchMode=yes -o ConnectTimeout=5 -- <host> <SCRIPT>`，脚本是写死的 POSIX `sh`（不拼任何变量），只读 `$HOME/.orca/bots/*/bot.json` 和非软链 `avatar.png`（≤ 760 KB），明确跳过软链接。每台配对电脑最多每小时拉一次（失败退避 10 分钟），且只在面板打开时触发。
+- 用到 `ssh`（`src/data/ssh.ts`）只是因为目前没有 `orca` 命令能拿到配对电脑上 Bot 的 `bot.json` 头像配色和 `avatar.png`。调用前，`src/data/roster.ts` 先用严格正则校主机名，再核对它确实在 `orca environment list --json` 里。命令固定为 `ssh -o BatchMode=yes -o ConnectTimeout=5 -- <host> <SCRIPT>`，脚本是写死的 POSIX `sh`（不拼任何变量），只读 `$HOME/.orca/bots/*/bot.json` 和非软链 `avatar.png`（≤ 760 KB），明确跳过软链接。每台配对电脑约每小时拉一次；来信里出现不认识的 Bot 时会提前；失败或没读全后 10 分钟内不再拉。只在面板打开时发起。
 
 </details>
 
@@ -192,7 +192,8 @@ Orca 的 `sandboxed-ui` 面板不能读本地文件、不能开 SQLite，也不�
   - Linux：`$XDG_CACHE_HOME/orca-between-bots/`（默认 `~/.cache/orca-between-bots/`）
   - Windows：`%LOCALAPPDATA%\orca-between-bots\`
   - 里面只有：`bots.json`（配对 Bot 的 ID、名字、侧栏工作区 ID、头像信息、聊天 ID，不含聊天标题和消息正文）、`<sha256>.png`（配对 Bot 的上传头像，不再使用的会自动删掉）、`cards.json`（配对电脑的事项编号、单行标题、所属 Bot ID、聊天 ID、创建与关闭时间）。
-  - **绝不落盘**：配对电脑的消息原文（`src/data/remote.ts`）、配对电脑的待定问题（`src/data/away-asking.ts`，只在内存里最多留 150 秒），以及所有本机消息和事项。整个缓存目录随时可以删，下次会自动重拉。
+  - **绝不落盘**：配对电脑的消息原文（`src/data/remote.ts`）、配对电脑的待定问题（`src/data/away-asking.ts`，只在内存里，最多用 150 秒），以及所有本机消息和事项。整个缓存目录随时可以删，下次会自动重拉。
+  - 出错信息会写进 Orca 的插件日志，里面可能有配对电脑的名字。
 - **面板 `localStorage`**（可选，在 Orca 面板框内）：`between-bots.me`（上次选中的 Bot）和 `between-bots.avatar:<bot>`（96×96 WebP 缩略图）。
 
 </details>
@@ -206,7 +207,7 @@ Orca 把 `workspace.open` 归在 `workspace:write` 下，所以批准弹窗里�
 await orca.host.call('workspace.open', { workspaceId: now.home })
 ```
 
-只在你主动点击打开配对电脑上的某张事项时，用来在 Orca 侧栏切到那只 Bot 的工作区。不会重命名工作区、不会隐藏项目、不会打开文件、不会切终端，也不会跑其他内置命令。
+只在你主动点击打开配对电脑上的某张事项时，用来在 Orca 侧栏切到那只 Bot 的工作区。不会重命名工作区、不会隐藏项目、不会打开文件、不会切终端，也不会跑内置命令。切到某个聊天不用这个权限，走的是 `orca bot chats open … --focus`。
 
 </details>
 
@@ -214,8 +215,8 @@ await orca.host.call('workspace.open', { workspaceId: now.home })
 <summary>不联网、不上传、没有统计</summary>
 
 - **后台**：零运行时依赖，只 import Node 内置模块（`child_process`、`crypto`、`fs`、`os`、`path`、`sqlite`、`url`），没有 `http`、`https`、`net`、`tls`、`dns`、`fetch`、`WebSocket`。
-- **面板**：`src/panel/index.html` 只加载内联样式和 `./main.ts`（头像都是 `data:` URL），没有任何 `fetch`、`XMLHttpRequest` 或 `WebSocket` 调用，Orca 也在面板会话层禁用了网络访问；只有当你主动点击消息里的 `http(s)` 链接时，才会通过 `orca.shell.openExternal` 用浏览器打开。
-- **不上传、无统计**：没有埋点、没有遥测，不会往任何外部服务器发数据；唯一离开本机的通信，只有你用配对电脑时发往你自己配对电脑的 `orca --environment` 与 `ssh`。
+- **面板**：`src/panel/index.html` 只加载内联样式和 `./main.ts`（头像都是 `data:` URL），没有任何 `fetch`、`XMLHttpRequest` 或 `WebSocket` 调用。在桌面版里，Orca 也关掉了插件面板的网络（见[官方插件文档](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md#files-and-assets)）。消息里的 `http(s)` 和 `mailto` 链接只在你点击时，才通过 `orca.shell.openExternal` 打开。
+- **不上传、无统计**：没有埋点、没有遥测，不会往任何外部服务器发数据；唯一离开本机的，是你用配对电脑时发往那台电脑的查询和打开聊天的请求，走 `orca --environment` 与 `ssh`。
 
 </details>
 

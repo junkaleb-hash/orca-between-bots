@@ -118,10 +118,10 @@ The short version:
 
 - **Why `trusted-worker`**: Orca has no plugin API yet for bot mail, group chats, items, or bot profiles, so a Node.js worker reads them directly. There is no build step and zero runtime npm dependencies—Orca runs the TypeScript files in `src/` as-is.
 - **What it reads**: Three local Orca SQLite databases (`orchestration.db`, `agent-session-domain.db` metadata only—no chat transcripts, `bot-items.sqlite`) plus each bot's `bot.json` and `avatar.png`.
-- **Strictly read-only**: Every SQLite database opens read-only without creating side files, and Orca's folders are never modified.
+- **Strictly read-only**: Every SQLite database opens read-only without creating side files, and the plugin never writes to Orca's folders. It writes only its own cache, which holds names, avatars, and item titles from paired computers, and the panel's `localStorage`.
 - **No internet, no uploads, no telemetry**: Only Node built-in modules, no external servers, no analytics.
-- **Paired computers only when relevant**: Never touches another machine unless your local mail already involves a paired computer, and never while the panel is closed.
-- **`workspace:write` does one thing**: Calls `workspace.open` only when you click to open an item on a paired computer.
+- **Paired computers only when relevant**: Contacts another machine only if your local mail involves, or once involved, a paired computer, and starts nothing while the panel is closed.
+- **`workspace:write` does one thing**: Calls `workspace.open` only when you click to open an item on a paired computer. Separately, clicking through to a chat runs `orca bot chats open … --focus`, which brings that chat to the front in Orca.
 
 <details>
 <summary>Why it must be <code>trusted-worker</code></summary>
@@ -140,10 +140,10 @@ Defined in `src/data/environment.ts`, `src/data/store.ts`, `src/data/bots.ts`, `
   - `agent-session-domain.db` — table `agent_session_records`, reading only `launchDirectory` and `conversationName` to map a chat ID to its bot and spot Home Chats. Chat transcripts and prompts are never read.
   - `bot-items.sqlite` (watches `bot-items.sqlite-wal` only while the panel is open) — tables `items` and `item_events` for `#number` matching, 3+-bot groups, and `needs_you` status.
 - **Local bot folders** (`~/.orca/bots/`):
-  - `~/.orca/bots/<bot>/bot.json` — reads only `id`, `name`, `avatar`, and `avatarColor`.
+  - `~/.orca/bots/<bot>/bot.json` — uses only `id`, `name`, `avatar`, and `avatarColor`.
   - `~/.orca/bots/<bot>/avatar.png` — reads uploaded avatars up to 760,000 bytes.
-- **Other local reads**: `os.userInfo().username` (to label your own messages in group chats) and bundled Orca mascots in `src/data/mascots/*.webp`.
-- **Hidden bots (`hiddenBots`)**: the messages, row, and items of the bots listed here are filtered out inside SQLite queries (`bot_hidden`, `room_hidden`, `owner_hidden` in `src/data/access.ts`, `board.ts`, `letters.ts`, `groups.ts`) before any message body, item title, or question is read, and paired computers are not asked about these bots. A message between two other bots that mentions a hidden bot by name is shown as written. (`bot.json` is still read to match each bot's `id` and current `name`.)
+- **Other local reads**: `os.userInfo().username` (to show your name in group chats and on items), bundled Orca mascots in `src/data/mascots/*.webp`, and the plugin's own cache (below).
+- **Hidden bots (`hiddenBots`)**: the messages, row, and items of the bots listed here are filtered out inside SQLite queries (`bot_hidden`, `room_hidden`, `owner_hidden` in `src/data/access.ts`, `board.ts`, `letters.ts`, `groups.ts`) before any message body, item title, or question is read, and paired computers are not asked for these bots' chats or items. The `ssh` lookup below still reads every bot's `bot.json` and `avatar.png` there. A message between two other bots that mentions a hidden bot by name is shown as written. (`bot.json` is still read to match each bot's `id` and current `name`.)
 
 </details>
 
@@ -151,9 +151,9 @@ Defined in `src/data/environment.ts`, `src/data/store.ts`, `src/data/bots.ts`, `
 <summary>How read-only access is enforced</summary>
 
 - `src/data/store.ts` opens every SQLite database via Node's `DatabaseSync` with `{ readOnly: true }` and SQLite URI flags: `mode=ro&readonly_shm=1` when `-wal` exists (forbidding SQLite from creating a `-shm` side file) or `mode=ro&immutable=1` when no `-wal` exists (no side files at all).
-- There are no `INSERT`, `UPDATE`, `DELETE`, or schema statements anywhere in `src/`. Each read runs in a read transaction (`BEGIN`) and closes the handle in `finally`; nothing stays open between calls.
+- There are no `INSERT`, `UPDATE`, `DELETE`, or schema statements in `src/` outside the tests. Each read runs in a read transaction (`BEGIN`) and closes the handle in `finally`; nothing stays open between calls.
 - `~/.orca/bots/` uses only `readdirSync`, `statSync`, and `readFileSync`.
-- When the panel is hidden or closed (`src/panel/main.ts`, `src/data/watch.ts`), file watchers, timers, and paired-computer polling all stop.
+- When the panel is hidden or closed (`src/panel/main.ts`, `src/data/watch.ts`), file watchers, timers, and paired-computer polling all stop; a lookup already running may still finish.
 
 </details>
 
@@ -163,23 +163,23 @@ Defined in `src/data/environment.ts`, `src/data/store.ts`, `src/data/bots.ts`, `
 All commands run via `child_process.execFile` with argument arrays (no shell, 12 s timeout) in `src/data/orca-cli.ts`:
 
 - `orca bot item show <number> [--after <cursor>] [--environment <host>] --json` — when you click a `#number` badge (up to 10 pages).
-- `orca bot chats open <chatId> --bot <name> --focus [--environment <host>] --json` — when you click to jump to a message's chat or item's chat.
+- `orca bot chats open <chatId> --bot <name> --focus [--environment <host>] --json` — when you click to jump to a message's chat or item's chat; brings it to the front in Orca, for a paired item on that computer.
 - Paired computers only:
   - `orca environment list --json` — confirms a host seen in mail is one of your saved paired environments before running `ssh`.
   - `orca worktree ps --environment <host> --limit 2000 --json` — finds sidebar workspace IDs of paired bots.
-  - `orca bot chats --bot <name> --environment <host> --all --json` — lists chat IDs only (no titles or bodies) when needed to match a renamed paired bot.
-  - `orca bot item list --bot <name> --all --limit 100 --environment <host> [--cursor <cursor>] --json` — caches paired item metadata.
-  - `orca bot item list --bot <name> --status needs-you --limit 100 --environment <host> --json` — checks `needs-you` items every 60 s while the panel is open, only for paired bots referenced in your mail.
-  - `orca orchestration inbox --environment <host> --terminal <handle> --full --json` — fetches message bodies stored only on a paired computer when you open that thread or message.
+  - `orca bot chats --bot <name> --environment <host> --all --json` — when mail from there is under a name no bot has now; uses only the chat IDs, to tell whose it is.
+  - `orca bot item list --bot <name> --all --limit 100 --environment <host> [--cursor <cursor>] --json` — caches the item metadata of the bots there, about once an hour, or after 5 minutes when there is new mail from there.
+  - `orca bot item list --bot <name> --status needs-you --limit 100 --environment <host> --json` — checks `needs-you` items every 60 s while the panel is open, only for paired bots whose items your mail is about.
+  - `orca orchestration inbox --environment <host> --terminal <handle> --full --json` — fetches message bodies stored only on a paired computer: when you open that thread or message, and for the last message of each row while the list is shown. It returns that chat's whole inbox; only the missing bodies are kept, in memory.
 
 </details>
 
 <details>
 <summary>When it connects to paired computers (<code>--environment</code> and <code>ssh</code>)</summary>
 
-- **Never** if your local `orchestration.db` has no paired-computer mail (and no cached paired host), and **never** while the panel is closed.
+- **Never** if your local `orchestration.db` has no paired-computer mail (and no cached paired host), and nothing is started while the panel is closed.
 - `--environment <host>` uses Orca's own pairing channel for the read/open commands above.
-- `ssh` (`src/data/ssh.ts`) is used only because no `orca` CLI command returns paired bots' `bot.json` avatars/colors and `avatar.png`. Before calling `ssh`, `src/data/roster.ts` checks the host against a strict name pattern and verifies it is listed by `orca environment list --json`. It runs `ssh -o BatchMode=yes -o ConnectTimeout=5 -- <host> <SCRIPT>` with a fixed, hardcoded POSIX `sh` script (zero interpolated variables) that reads only `$HOME/.orca/bots/*/bot.json` and non-symlink `avatar.png` (<= 760 KB), skipping symlinks. It runs at most once per hour per host (10-minute backoff on failure), and only while the panel is open.
+- `ssh` (`src/data/ssh.ts`) is used only because no `orca` CLI command returns paired bots' `bot.json` avatars/colors and `avatar.png`. Before calling `ssh`, `src/data/roster.ts` checks the host against a strict name pattern and verifies it is listed by `orca environment list --json`. It runs `ssh -o BatchMode=yes -o ConnectTimeout=5 -- <host> <SCRIPT>` with a fixed, hardcoded POSIX `sh` script (zero interpolated variables) that reads only `$HOME/.orca/bots/*/bot.json` and non-symlink `avatar.png` (<= 760 KB), skipping symlinks. It runs about once an hour per host, sooner when mail names a bot it does not know, and not again for 10 minutes after a failed or incomplete run. It starts only while the panel is open.
 
 </details>
 
@@ -191,7 +191,8 @@ All commands run via `child_process.execFile` with argument arrays (no shell, 12
   - Linux: `$XDG_CACHE_HOME/orca-between-bots/` (defaults to `~/.cache/orca-between-bots/`)
   - Windows: `%LOCALAPPDATA%\orca-between-bots\`
   - Stores `bots.json` (paired bot IDs, names, sidebar workspace IDs, avatar metadata, chat IDs—no chat titles or message text), `<sha256>.png` (paired uploaded avatars; unused files are removed automatically), and `cards.json` (paired item numbers, one-line titles, owner IDs, chat IDs, timestamps).
-  - **Never written to disk**: paired message bodies (`src/data/remote.ts`), paired `needs-you` questions (`src/data/away-asking.ts`, held in memory up to 150 s), and all local messages/items. Deleting the cache directory is safe; it is re-fetched automatically.
+  - **Never written to disk**: paired message bodies (`src/data/remote.ts`), paired `needs-you` questions (`src/data/away-asking.ts`, in memory only, used for up to 150 s), and all local messages/items. Deleting the cache directory is safe; it is re-fetched automatically.
+  - Errors go to Orca's plugin log and can name the paired computer.
 - **Panel `localStorage`** (optional, inside Orca's panel frame): `between-bots.me` (last selected bot) and `between-bots.avatar:<bot>` (96x96 WebP avatar thumbnails).
 
 </details>
@@ -205,7 +206,7 @@ Orca puts `workspace.open` under `workspace:write`, so the approval prompt also 
 await orca.host.call('workspace.open', { workspaceId: now.home })
 ```
 
-It runs only when you click the button to open an item on a paired computer, so Orca selects that bot's workspace in the sidebar. It never renames workspaces, hides projects, opens files, focuses arbitrary terminals, or runs other built-in commands.
+It runs only when you click the button to open an item on a paired computer, so Orca selects that bot's workspace in the sidebar. It never renames workspaces, hides projects, opens files, focuses terminals, or runs built-in commands. Switching to a chat does not use this permission; it goes through `orca bot chats open … --focus`.
 
 </details>
 
@@ -213,8 +214,8 @@ It runs only when you click the button to open an item on a paired computer, so 
 <summary>No internet, no uploads, no telemetry</summary>
 
 - **Worker**: zero runtime dependencies; imports only Node built-ins (`child_process`, `crypto`, `fs`, `os`, `path`, `sqlite`, `url`). No `http`, `https`, `net`, `tls`, `dns`, `fetch`, or `WebSocket`.
-- **Panel**: `src/panel/index.html` loads only inline styles and `./main.ts` (avatars are `data:` URLs), with zero `fetch`, `XMLHttpRequest`, or `WebSocket` calls; Orca also blocks network access at the panel session level. Clicking an `http(s)` link inside a message opens it in your browser via `orca.shell.openExternal` only on your explicit click.
-- **No uploads or analytics**: nothing leaves your machine except queries to your own paired computers via `orca --environment` and `ssh` when you use paired computers.
+- **Panel**: `src/panel/index.html` loads only inline styles and `./main.ts` (avatars are `data:` URLs), with zero `fetch`, `XMLHttpRequest`, or `WebSocket` calls. In the desktop app, Orca also closes the network for plugin frames ([plugin guide](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md#files-and-assets)). An `http(s)` or `mailto` link inside a message opens through `orca.shell.openExternal`, only when you click it.
+- **No uploads or analytics**: nothing leaves your machine except queries and requests to open a chat, sent to your own paired computers via `orca --environment` and `ssh` when you use paired computers.
 
 </details>
 
