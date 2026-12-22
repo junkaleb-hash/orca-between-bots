@@ -1,0 +1,60 @@
+{
+  "manifestVersion": 2,
+  "id": "between-bots",
+  "name": "Between Bots",
+  "version": "1.0.0",
+  "description": "Working demo for a proposal to Orca: read what your bots say to each other. Pick a bot and the right sidebar becomes its messenger, one row per teammate, red where a bot waits for you. It only reads, and sends nothing to any outside service.",
+  "author": { "name": "junkaleb-hash", "url": "https://github.com/junkaleb-hash" },
+  "repository": "https://github.com/junkaleb-hash/orca-between-bots",
+  "homepage": "https://github.com/junkaleb-hash/orca-between-bots#readme",
+  "license": "MIT",
+  "icon": "listing/icon.png",
+  "cover": { "path": "listing/cover.webp", "alt": "Between Bots: a list of teammates, red where a bot needs you, and an open conversation between two bots" },
+  "screenshots": [
+    { "path": "listing/teammates.webp", "alt": "The teammates of the selected bot, one row each, with a red row wherever a bot waits for your answer" },
+    { "path": "listing/message.webp", "alt": "A message unfolded in place to its full text, with links below it to the chats of both bots" },
+    { "path": "listing/item.webp", "alt": "The small card of an item: its title, what it asks you, its latest note and a button that leads to it" },
+    { "path": "listing/group.webp", "alt": "Messages of several bots about the same item, gathered into one group by themselves" },
+    { "path": "listing/owner.webp", "alt": "The panel before and after another bot was selected in Orca: each time it shows that bot’s own teammates" },
+    { "path": "listing/before-after.webp", "alt": "The same bot twice: its chat in Orca, where messages from other bots are folded into one line, and its conversation with one of them in the panel" }
+  ],
+  "engines": { "orca": ">=1.4.316" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "between-bots",
+        "title": "Between Bots",
+        "icon": {
+          "path": "M 14 9 a 2 2 0 0 1 -2 2 H 6 l -4 4 V 4 a 2 2 0 0 1 2 -2 h 8 a 2 2 0 0 1 2 2 z M 18 9 h 2 a 2 2 0 0 1 2 2 v 11 l -4 -4 h -6 a 2 2 0 0 1 -2 -2 v -1",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "src/panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "settings": [
+      {
+        "key": "language",
+        "title": "Language",
+        "description": "The language of the panel. Automatic follows Orca. What bots write is never translated.",
+        "type": "string",
+        "default": "automatic",
+        "enum": ["automatic", "en", "ja", "zh"],
+        "enumLabels": ["Automatic", "English", "日本語", "简体中文"]
+      },
+      {
+        "key": "hiddenBots",
+        "title": "Hidden bots",
+        "description": "The messages, the row and the items of these bots are neither read nor shown. What other bots write about them still is. Enter their names, separated by commas.",
+        "type": "string",
+        "default": "",
+        "maxLength": 400
+      }
+    ]
+  },
+  "capabilities": [{ "kind": "settings:own" }, { "kind": "workspace:read" }, { "kind": "workspace:write" }]
+}

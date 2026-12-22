@@ -1,0 +1,1464 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Between Bots</title>
+    <!-- Inline on purpose: the panel's CSP allows inline styles, and one file loads in one go. -->
+    <style>
+      /* Japanese and Chinese share characters that each writes in its own way. Orca's fonts may be
+         Chinese ones, so Japanese comes first where that is spoken; what is not installed is skipped. */
+      @font-face {
+        font-family: 'Panel Japanese';
+        font-weight: 100 500;
+        src: local('HiraginoSans-W3'), local('Hiragino Sans W3'), local('Yu Gothic Medium'), local('YuGothic-Medium'), local('Noto Sans CJK JP'), local('NotoSansCJKjp-Regular'), local('Noto Sans JP');
+        unicode-range: U+3000-30FF, U+31F0-31FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
+      }
+      @font-face {
+        font-family: 'Panel Japanese';
+        font-weight: 600 900;
+        src: local('HiraginoSans-W6'), local('Hiragino Sans W6'), local('Yu Gothic Bold'), local('YuGothic-Bold'), local('Noto Sans CJK JP Bold'), local('NotoSansCJKjp-Bold'), local('Noto Sans JP Bold');
+        unicode-range: U+3000-30FF, U+31F0-31FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
+      }
+
+      /* Every colour comes from Orca's theme; the mixes only add steps between its own. */
+      :root {
+        --sans: var(--orca-font-sans, system-ui), sans-serif;
+        --bg: var(--orca-background);
+        --ink: var(--orca-foreground);
+        --soft: color-mix(in oklab, var(--orca-muted-foreground) 78%, var(--ink));
+        /* One step below --soft, for what is only there when looked for; contrast.ts sets it. */
+        --quiet: var(--soft);
+        --quiet-mine: var(--ink);
+        /* The number of a card. */
+        --ref: var(--ink);
+        --ref-mine: var(--ink);
+        --ref-again: var(--ink);
+        /* The small card stands above the page. */
+        --raised: var(--orca-popover, var(--bg));
+        /* What waits for the owner of the computer: the mark, what it says, and the number of its card. */
+        --need: var(--ink);
+        --need-words: var(--ink);
+        --need-ref: var(--ink);
+        --need-ref-again: var(--ink);
+        /* How much of that red lies over its row, and what is quiet on it. */
+        --wash: 7%;
+        --quiet-needed: var(--ink);
+        /* As it is on the page, also beside a coloured bubble, which has its own --quiet. */
+        --owed: var(--quiet);
+        --line: color-mix(in oklab, var(--ink) 10%, transparent);
+        /* Many themes have a grey primary with only a trace of colour, more of it in the focus ring.
+           Made up to four times stronger here; not in oklch, where Chromium drops the hue of a near-grey. */
+        --base: color-mix(in oklab, var(--orca-primary), var(--orca-ring) 65%);
+        --tint: oklab(
+          from var(--base) l calc(a * max(1, min(4, 0.1 / max(0.001, hypot(a, b)))))
+            calc(b * max(1, min(4, 0.1 / max(0.001, hypot(a, b)))))
+        );
+        --side: color-mix(in oklab, var(--bg), var(--ink) 2%);
+        --hover: color-mix(in oklab, var(--bg), var(--ink) 5%);
+        --press: color-mix(in oklab, var(--bg), var(--ink) 9%);
+        --theirs: color-mix(in oklab, var(--bg), var(--ink) 6%);
+        --mine: color-mix(in oklab, var(--bg), var(--tint) 24%);
+        --radius: calc(var(--orca-radius, 8px) + 2px);
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+        --ease-push: cubic-bezier(0.32, 0.72, 0, 1);
+        --tile-l: 0.6;
+        --tile-c: 0.12;
+      }
+      :root:lang(ja) {
+        --sans: 'Panel Japanese', var(--orca-font-sans, system-ui), sans-serif;
+        /* Breaks between phrases, and never before a small kana. */
+        word-break: auto-phrase;
+        line-break: strict;
+      }
+      :root.dark {
+        /* On pure black a share of the ink is still black, so each has a least lightness. */
+        --hover: oklab(from color-mix(in oklab, var(--bg), var(--ink) 5%) max(l, 0.195) a b);
+        --press: oklab(from color-mix(in oklab, var(--bg), var(--ink) 9%) max(l, 0.22) a b);
+        --theirs: oklab(from color-mix(in oklab, var(--bg), var(--ink) 10%) max(l, 0.235) a b);
+        --mine: color-mix(in oklab, var(--bg), var(--tint) 34%);
+        --raised: oklab(from color-mix(in oklab, var(--orca-popover, var(--bg)), var(--ink) 4%) max(l, 0.215) a b);
+        --wash: 11%;
+        --tile-l: 0.72;
+        --tile-c: 0.1;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      html,
+      body {
+        height: 100%;
+        overflow: clip;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        color: var(--ink);
+        font: 400 14px/22px var(--sans);
+        text-autospace: normal;
+        text-spacing-trim: trim-start;
+        -webkit-font-smoothing: antialiased;
+        -webkit-tap-highlight-color: transparent;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      button {
+        appearance: none;
+        border: 0;
+        padding: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: inherit;
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 2px solid var(--orca-ring);
+        outline-offset: -2px;
+      }
+      ol {
+        list-style: none;
+        padding: 0;
+      }
+      time,
+      .stamp {
+        font-variant-numeric: tabular-nums;
+        text-autospace: no-autospace;
+        white-space: nowrap;
+      }
+      .icon {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.4;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      .slot {
+        display: contents;
+      }
+
+      /* --- two panes: one over the other, or side by side --- */
+      main {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow: clip;
+      }
+      .pane {
+        position: absolute;
+        inset: 0;
+        background: var(--bg);
+      }
+      .teammates,
+      .stream {
+        overflow: hidden auto;
+        /* The panel keeps the reader's place itself. */
+        overflow-anchor: none;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in oklab, var(--ink) 18%, transparent) transparent;
+      }
+      #list {
+        --surface: var(--bg);
+        display: flex;
+        flex-direction: column;
+      }
+      .teammates {
+        flex: 1;
+        min-height: 0;
+        padding: 6px 0 12px;
+        scroll-padding: 8px 0;
+      }
+      @media (max-width: 699.98px) {
+        [data-push] .pane {
+          /* The pane that leaves stays visible to the end; the one that comes can take the focus at once. */
+          transition:
+            transform 220ms var(--ease-push),
+            visibility 0s var(--leaving, 0s);
+        }
+        [data-view='list'] #chat {
+          --leaving: 220ms;
+          visibility: hidden;
+          transform: translateX(100%);
+        }
+        [data-view='chat'] #list {
+          --leaving: 220ms;
+          visibility: hidden;
+          transform: translateX(-28%);
+        }
+        #chat {
+          box-shadow: 0 0 24px rgb(0 0 0 / 0.16);
+        }
+      }
+      @media (min-width: 700px) {
+        #list {
+          --surface: var(--side);
+          right: auto;
+          width: var(--split);
+          background: var(--side);
+          border-right: 1px solid var(--line);
+        }
+        #chat {
+          left: var(--split);
+        }
+        main {
+          --split: clamp(280px, 100% - 480px, 335px);
+        }
+      }
+
+      /* --- faces --- */
+      .avatar {
+        position: relative;
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        overflow: hidden;
+        background: color-mix(in oklab, var(--bg), oklch(var(--tile-l) var(--tile-c) var(--hue)) 30%);
+        color: color-mix(in oklab, oklch(var(--tile-l) var(--tile-c) var(--hue)) 48%, var(--ink));
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1;
+        user-select: none;
+      }
+      .avatar.owner {
+        background: oklch(0.8 0.13 var(--hue));
+        color: oklch(0.3 0.07 var(--hue));
+      }
+      .avatar img {
+        position: absolute;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .faces {
+        display: grid;
+        grid-template-columns: 19px 19px;
+        place-content: center;
+        justify-items: center;
+        gap: 2px;
+      }
+      .faces .avatar {
+        width: 19px;
+        height: 19px;
+        border-radius: 5px;
+        font-size: 10px;
+      }
+      /* Three: the first stands above the other two. */
+      .faces .avatar:first-child:nth-last-child(3) {
+        grid-column: 1 / 3;
+      }
+
+      /* --- teammates and groups --- */
+      .tabs {
+        display: flex;
+        flex: none;
+        gap: 24px;
+        padding: 0 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .tab {
+        position: relative;
+        height: 38px;
+        box-shadow: none;
+        color: var(--soft);
+        font-size: 13px;
+        user-select: none;
+      }
+      .tab[aria-selected='true'] {
+        box-shadow: inset 0 -2px var(--ref);
+        color: var(--ink);
+        font-weight: 600;
+      }
+      /* Something in there waits for the owner. Beside the name, so that it moves nothing when it comes. */
+      .dot {
+        position: absolute;
+        top: 50%;
+        right: -11px;
+        width: 7px;
+        height: 7px;
+        margin-top: -3.5px;
+        border-radius: 50%;
+        background: var(--need);
+      }
+      /* What waits for the owner fades in and out; unseen, it is not read out either. */
+      .dot:not(.on),
+      .row:not(.needed) > :is(.flag, .need),
+      .row.needed > :is(.last, .pending) {
+        visibility: hidden;
+        opacity: 0;
+      }
+      .dot,
+      .row > :is(.flag, .need, .last, .pending) {
+        transition:
+          opacity 200ms ease,
+          visibility 200ms;
+      }
+
+      /* --- the list --- */
+      .rows li {
+        position: relative;
+        padding: 0 6px;
+        background: var(--surface);
+      }
+      .risen {
+        z-index: 1;
+      }
+      .row {
+        --ground: var(--surface);
+        position: relative;
+        isolation: isolate;
+        display: grid;
+        grid-template-columns: 40px minmax(0, 1fr) auto;
+        column-gap: 11px;
+        align-items: center;
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: var(--radius);
+        background: var(--ground);
+        user-select: none;
+      }
+      .row::before {
+        content: '';
+        position: absolute;
+        z-index: -1;
+        inset: 0;
+        border-radius: inherit;
+        background: color-mix(in srgb, var(--need) var(--wash), transparent);
+        opacity: 0;
+        transition: opacity 200ms ease;
+      }
+      .row.needed::before {
+        opacity: 1;
+      }
+      .row.needed time {
+        color: var(--quiet-needed);
+      }
+      /* On the corner of the face, with a ring of the row around it. */
+      .flag {
+        position: absolute;
+        z-index: 1;
+        top: 5px;
+        left: 41px;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: var(--need);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--need) var(--wash), var(--ground));
+      }
+      /* The upper one of three faces stands in the middle. */
+      .slot:has(> .faces > .avatar:first-child:nth-last-child(3)) + .flag {
+        left: 35px;
+      }
+      .row > .slot > * {
+        grid-row: 1 / 3;
+        width: 40px;
+        height: 40px;
+      }
+      .row > .slot > .avatar {
+        border-radius: 11px;
+        font-size: 17px;
+      }
+      /* A line of its own: what stands at the end of the next one takes no room from the name. */
+      .top {
+        display: flex;
+        grid-column: 2 / 4;
+        justify-content: space-between;
+        gap: 11px;
+        min-width: 0;
+      }
+      .title {
+        display: flex;
+        min-width: 0;
+        /* Not 500: many Chinese fonts have no medium weight, and the list goes flat. */
+        font-weight: 600;
+        line-height: 21px;
+        white-space: nowrap;
+      }
+      .names,
+      .last,
+      .need {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .total {
+        flex: none;
+      }
+      .last,
+      .need {
+        grid-row: 2;
+        grid-column: 2;
+        color: var(--soft);
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+      .need {
+        grid-column: 2 / 4;
+        color: var(--need-words);
+      }
+      .last:has(+ .pending:empty) {
+        grid-column: 2 / 4;
+      }
+      .row .pending {
+        grid-row: 2;
+        grid-column: 3;
+        margin: 0;
+        padding: 0;
+        font-size: 11px;
+        line-height: 20px;
+        justify-self: end;
+      }
+      .row .pending > span {
+        max-width: 5em;
+      }
+      .row time {
+        flex: none;
+        color: var(--quiet);
+        font-size: 12px;
+        line-height: 21px;
+      }
+
+      .note {
+        padding: 10px 16px 4px;
+        color: var(--quiet);
+        font-size: 12px;
+        line-height: 19px;
+        text-wrap: pretty;
+      }
+      .note:empty {
+        display: none;
+      }
+      .note.alone {
+        display: grid;
+        gap: 8px;
+        align-content: center;
+        min-height: 82%;
+        padding: 0 28px;
+        text-align: center;
+        text-wrap: balance;
+      }
+      .alone > :first-child {
+        color: var(--soft);
+        /* Breaks at a comma or a space rather than inside a word. */
+        word-break: keep-all;
+        overflow-wrap: anywhere;
+        font-size: 14px;
+        line-height: 22px;
+      }
+      .alone:lang(ja) > :first-child {
+        word-break: auto-phrase;
+      }
+
+      /* --- a conversation --- */
+      .chat {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+      }
+      .chat.behind {
+        visibility: hidden;
+      }
+      .bar {
+        position: relative;
+        /* Its small card comes down over the messages. */
+        z-index: 1;
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr) 44px;
+        flex: none;
+        align-items: center;
+        min-height: 56px;
+        padding: 3px 4px;
+        border-bottom: 1px solid var(--line);
+      }
+      .bar.me {
+        grid-template-columns: 30px minmax(0, 1fr);
+        gap: 10px;
+        padding: 3px 16px;
+      }
+      .bar.me:empty {
+        display: none;
+      }
+      .back {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border-radius: var(--radius);
+      }
+      .back .icon {
+        width: 20px;
+        height: 20px;
+      }
+      .who {
+        display: flex;
+        justify-content: center;
+        font-size: 15px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      /* Whose conversation this is, and below how much was said in it lately. A topic has its number
+         and title, and who is in it. */
+      .about {
+        min-width: 0;
+        text-align: center;
+      }
+      /* Nothing stands on the right, and here a title needs the room more than the middle. */
+      @media (max-width: 380px) {
+        .bar:has(> .topic) {
+          grid-template-columns: 44px minmax(0, 1fr) 8px;
+        }
+      }
+      .subject {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+      }
+      .subject .who {
+        min-width: 0;
+      }
+      .topic .number {
+        height: 24px;
+        margin: 0;
+        padding: 0 6px 0 0;
+        font-size: 14px;
+      }
+      /* A name, and beside it the numbers that wait; together below it where there is no room. */
+      .about:not(.topic) > .subject {
+        flex-wrap: wrap;
+        min-width: 0;
+        column-gap: 6px;
+      }
+      .waiting {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        row-gap: 4px;
+        min-width: 0;
+      }
+      .waiting:empty {
+        display: none;
+      }
+      .waiting .number {
+        height: 24px;
+        margin: 0;
+        font-size: 13px;
+      }
+      /* Easier to hit than the 24 px it is high. */
+      .bar .number {
+        position: relative;
+      }
+      .bar .number::after {
+        content: '';
+        position: absolute;
+        inset: -2px 0;
+      }
+      .topic .who {
+        line-height: 24px;
+      }
+      .crew,
+      .recent {
+        color: var(--quiet);
+        font-size: 12px;
+        line-height: 17px;
+      }
+      .recent {
+        /* It has its room before the number is known. */
+        min-height: 17px;
+        font-variant-numeric: tabular-nums;
+        text-wrap: balance;
+      }
+      /* Around the arrow there is room to spare, which keeps this on one line in most languages. */
+      @media (max-width: 380px) {
+        .recent {
+          margin-inline: -12px;
+          pointer-events: none;
+        }
+      }
+      .crew {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .bar > .card {
+        top: calc(100% + 6px);
+        right: auto;
+        width: min(320px, 100% - 24px);
+      }
+      .me .who {
+        justify-content: flex-start;
+      }
+      .host {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        margin-left: 6px;
+        color: var(--quiet);
+        font-size: 12px;
+        font-weight: 400;
+      }
+      .host .icon {
+        width: 12px;
+        height: 12px;
+        flex: none;
+      }
+      .host > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      @media (min-width: 700px) {
+        .bar {
+          grid-template-columns: minmax(0, 1fr);
+          padding: 0 20px;
+        }
+        .back {
+          display: none;
+        }
+        /* Only there does it lead somewhere that is not on screen anyway. */
+        .visit > .bar {
+          grid-template-columns: 44px minmax(0, 1fr);
+          padding-left: 4px;
+        }
+        .visit .back {
+          display: grid;
+        }
+        .subject,
+        .waiting,
+        .who {
+          justify-content: flex-start;
+        }
+        .about {
+          text-align: left;
+        }
+      }
+      .stream {
+        flex: 1;
+        min-height: 0;
+        container-type: inline-size;
+        padding: 0 14px 20px;
+        scroll-padding: 12px 0;
+      }
+      @media (min-width: 700px) {
+        .stream {
+          padding-inline: 20px;
+        }
+      }
+      .edge {
+        min-height: 1px;
+        text-align: center;
+      }
+      .edge .aside {
+        padding-top: 14px;
+      }
+      .stamp {
+        margin: 20px 0 12px;
+        color: var(--quiet);
+        font-size: 12px;
+        line-height: 18px;
+        text-align: center;
+      }
+      .stamp:first-child {
+        margin-top: 14px;
+      }
+      .message {
+        --surface: var(--theirs);
+        --address: var(--ref);
+        display: grid;
+        grid-template-columns: 30px minmax(0, 1fr);
+        gap: 9px;
+        margin-top: 14px;
+        contain: layout style;
+      }
+      .message.run {
+        margin-top: 8px;
+      }
+      .stamp + .message {
+        margin-top: 0;
+      }
+      .message[data-side='right'] {
+        --surface: var(--mine);
+        --soft: var(--quiet-mine);
+        --quiet: var(--quiet-mine);
+        --address: var(--ref-mine);
+        grid-template-columns: minmax(0, 1fr) 30px;
+      }
+      .column {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        grid-column: 2;
+        grid-row: 1;
+        position: relative;
+        min-width: 0;
+      }
+      /* The number of the card stands on the first line of its bubble, on the side away from the face. */
+      .beside {
+        display: flex;
+        align-items: flex-start;
+        gap: 3px;
+        max-width: 100%;
+      }
+      [data-side='right'] .beside {
+        flex-direction: row-reverse;
+      }
+      .number {
+        display: flex;
+        flex: none;
+        align-items: center;
+        height: 28px;
+        margin-top: 4px;
+        padding: 0 5px;
+        border-radius: 7px;
+        color: var(--tone);
+        --tone: var(--ref);
+        --tone-again: var(--ref-again);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        transition: color 200ms ease;
+      }
+      .number.needed {
+        --tone: var(--need-ref);
+        --tone-again: var(--need-ref-again);
+      }
+      /* The same card as right above: there, but not said again as loudly. */
+      .number.repeated:not(:focus-visible, [aria-expanded='true']) {
+        color: var(--tone-again);
+      }
+      .number .host {
+        max-width: 84px;
+        margin-left: 4px;
+        color: var(--owed);
+        font-size: 11px;
+      }
+      .number:is(:focus-visible, [aria-expanded='true']) .digits {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      /* Too narrow for the name of a computer beside a bubble that is still to be read. */
+      @container (max-width: 380px) {
+        .number .host > span {
+          display: none;
+        }
+      }
+      /* Down here an open text needs the whole width, and has its number above. */
+      @container (max-width: 300px) {
+        .open .beside.beside {
+          flex-direction: column-reverse;
+          align-items: inherit;
+        }
+        .open .number {
+          margin-block: 0;
+        }
+        .open .bubble {
+          max-width: 100%;
+        }
+        /* Folded, two lines hold little enough: they are filled to the end. */
+        .message:not(.open) .line:lang(ja) {
+          word-break: normal;
+        }
+      }
+      [data-side='right'] > .column {
+        align-items: flex-end;
+        grid-column: 1;
+      }
+      .message > .slot > .avatar {
+        grid-row: 1;
+        /* In the middle of a bubble of one line, or beside the name above it. */
+        margin-top: 3px;
+      }
+      .message:has(> .column > .speaker:not(:empty)) > .slot > .avatar {
+        margin-top: 0;
+      }
+      .speaker {
+        max-width: 100%;
+        margin-bottom: 3px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        padding: 0 2px;
+        color: var(--soft);
+        font-size: 12px;
+        line-height: 16px;
+      }
+      :is(.speaker, .pending):empty {
+        display: none;
+      }
+      .bubble {
+        min-width: 0;
+        max-width: min(100%, 80cqi, 440px);
+        border-radius: 12px;
+        background: var(--surface);
+        overflow-wrap: anywhere;
+        transition:
+          background-color 120ms ease,
+          box-shadow 300ms ease;
+      }
+      .meant .bubble {
+        box-shadow: 0 0 0 2px var(--orca-ring);
+      }
+      .inner {
+        position: relative;
+      }
+      .toggle {
+        display: block;
+        width: 100%;
+        padding: 7px 12px;
+        border-radius: 12px;
+      }
+      .line {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        text-wrap: pretty;
+      }
+      /* Whom it is for. */
+      .to {
+        display: inline-block;
+        max-width: 70%;
+        margin-right: 6px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        vertical-align: bottom;
+        white-space: nowrap;
+        color: var(--address);
+        /* No gap between the @ and a Chinese name. */
+        text-autospace: no-autospace;
+        user-select: none;
+      }
+      .to:empty {
+        display: none;
+      }
+      .missing .line {
+        color: var(--soft);
+      }
+      .quote {
+        display: block;
+        width: 100%;
+        padding: 8px 12px 0;
+        border-radius: 12px 12px 0 0;
+        color: var(--quiet);
+        font-size: 12px;
+        line-height: 18px;
+      }
+      .quote > :last-child {
+        display: block;
+        padding-left: 8px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        box-shadow: inset 2px 0 color-mix(in oklab, var(--ink) 22%, transparent);
+      }
+      .quote:not([hidden]) + .toggle {
+        padding-top: 4px;
+        border-radius: 0 0 12px 12px;
+      }
+      .pending {
+        margin-top: 3px;
+        padding: 0 2px;
+        display: flex;
+        max-width: 100%;
+        color: var(--owed);
+        font-size: 12px;
+        line-height: 16px;
+        white-space: pre;
+      }
+      .pending > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* --- a bubble, open --- */
+      .open .toggle {
+        padding-right: 40px;
+        border-radius: 12px 12px 0 0;
+      }
+      .open .quote {
+        padding-right: 40px;
+      }
+      .open .line {
+        -webkit-line-clamp: none;
+        font-weight: 600;
+      }
+      .full {
+        padding: 0 12px 6px;
+      }
+      .open:not(.said) .full::before {
+        content: '';
+        display: block;
+        margin-bottom: 9px;
+        border-top: 1px solid var(--line);
+      }
+      /* The text has taken the place of the button, which stays for the keyboard, under the arrow. */
+      .said .toggle.toggle {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        overflow: hidden;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .said .full {
+        padding-top: 7px;
+      }
+      .said .quote:not([hidden]) ~ .full {
+        padding-top: 4px;
+      }
+      /* The arrow comes down along this edge, and must not cover a word on its way. */
+      .full > .text {
+        padding-right: 24px;
+      }
+      /* Runs along the whole bubble, so that the arrow can stay in view as long as any of it is. */
+      .rail {
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: 34px;
+        padding: 4px 4px 4px 0;
+        pointer-events: none;
+      }
+      .fold {
+        position: sticky;
+        top: 8px;
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 9px;
+        background: var(--surface);
+        color: var(--soft);
+        pointer-events: auto;
+        transition:
+          background-color 120ms ease,
+          color 120ms ease;
+      }
+      .inner:has(> .toggle:focus-visible) .fold {
+        outline: 2px solid var(--orca-ring);
+        outline-offset: -2px;
+      }
+      .aside {
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .full > .aside {
+        padding-bottom: 5px;
+      }
+      .again {
+        margin-left: 8px;
+        border-radius: 4px;
+        text-decoration: underline;
+        text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+        text-underline-offset: 3px;
+        white-space: nowrap;
+      }
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0 4px;
+        margin: 4px -8px 0;
+      }
+      footer .aside {
+        padding: 5px 8px;
+        font-size: 12px;
+      }
+      .action {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        padding: 5px 8px;
+        border-radius: 8px;
+        color: var(--soft);
+        font-size: 13px;
+        line-height: 20px;
+        white-space: nowrap;
+        transition:
+          background-color 120ms ease,
+          color 120ms ease,
+          transform 140ms var(--ease-out);
+      }
+      .action span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .action .icon {
+        width: 12px;
+        height: 12px;
+      }
+      .action:active {
+        transform: scale(0.97);
+      }
+
+      /* --- new messages below --- */
+      .float {
+        position: absolute;
+        bottom: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+      }
+      .fresh {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 6px 12px 6px 14px;
+        border-radius: 99px;
+        background: var(--orca-popover, var(--bg));
+        box-shadow:
+          0 0 0 1px var(--line),
+          0 6px 20px rgb(0 0 0 / 0.18);
+        font-size: 13px;
+        line-height: 20px;
+        white-space: nowrap;
+        transition:
+          opacity 180ms ease,
+          transform 180ms var(--ease-out);
+        @starting-style {
+          opacity: 0;
+          transform: translateY(8px);
+        }
+      }
+      .fresh .icon {
+        width: 14px;
+        height: 14px;
+        color: var(--soft);
+      }
+
+      /* --- the text of a letter --- */
+      .text > * + * {
+        margin-top: 8px;
+      }
+      .text p {
+        white-space: pre-line;
+        text-wrap: pretty;
+      }
+      .text :is(h3, h4) {
+        font-size: inherit;
+        font-weight: 600;
+      }
+      .text > * + :is(h3, h4) {
+        margin-top: 14px;
+      }
+      .text strong {
+        font-weight: 600;
+      }
+      .text a {
+        color: inherit;
+        text-decoration: underline;
+        text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+        text-underline-offset: 3px;
+        border-radius: 3px;
+      }
+      /* Shortened on screen only: the hidden part is still there to select and copy. */
+      .cut {
+        font-size: 0;
+        line-height: 0;
+      }
+      .text :is(.ref, .site, .alias) {
+        user-select: all;
+      }
+      .text :is(.ref, .site) {
+        white-space: nowrap;
+      }
+      .ref {
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: color-mix(in oklab, var(--ink) 7%, transparent);
+      }
+      .text [data-lead]::before {
+        content: attr(data-lead);
+        white-space: pre-wrap;
+      }
+      /* Goes to the next line whole, and breaks only when a line cannot hold the name. */
+      .text .path {
+        display: inline-block;
+        max-width: 100%;
+        padding-block: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .text a.ref {
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .text a:is(.ref, .site)::after {
+        content: '\2197\FE0E';
+        display: inline-block;
+        margin-left: 3px;
+        color: var(--soft);
+      }
+      .text :is(code, pre) {
+        font-family: var(--orca-font-mono, ui-monospace), monospace;
+        font-size: 12.5px;
+      }
+      .text :not(pre) > code {
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: color-mix(in oklab, var(--ink) 8%, transparent);
+      }
+      .text pre {
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: color-mix(in oklab, var(--ink) 5.5%, transparent);
+        line-height: 1.55;
+        overflow-x: auto;
+        overflow-wrap: normal;
+        scrollbar-width: thin;
+      }
+      .text :is(ul, ol) {
+        padding-left: 1.45em;
+        list-style: disc;
+      }
+      .text ol {
+        list-style: decimal;
+      }
+      .text li::marker {
+        color: var(--soft);
+        font-variant-numeric: tabular-nums;
+      }
+      .text li + li,
+      .text li > * + * {
+        margin-top: 3px;
+      }
+      .text .has-task {
+        position: relative;
+        list-style: none;
+      }
+      .task {
+        position: absolute;
+        top: 5px;
+        left: -1.4em;
+        width: 11px;
+        height: 11px;
+        border: 1.4px solid var(--soft);
+        border-radius: 3.5px;
+      }
+      .task[data-done] {
+        background: var(--soft);
+        box-shadow: inset 0 0 0 1.5px var(--surface);
+      }
+      .text blockquote {
+        padding-left: 10px;
+        border-left: 2px solid var(--line);
+        color: var(--soft);
+      }
+      .text hr {
+        border: 0;
+        border-top: 1px solid var(--line);
+      }
+      .table {
+        overflow-x: auto;
+        scrollbar-width: thin;
+      }
+      table {
+        border-collapse: collapse;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      :is(th, td) {
+        min-width: 56px;
+        max-width: 200px;
+        padding: 4px 12px 4px 0;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        vertical-align: top;
+        /* A column is never narrower than its longest word; the table scrolls instead. */
+        overflow-wrap: break-word;
+      }
+      th {
+        color: var(--soft);
+        font-weight: 500;
+      }
+
+      /* --- the small card of a number --- */
+      .carded {
+        position: relative;
+        z-index: 1;
+      }
+      .card {
+        --full: calc(100% + 39px);
+        --soft: var(--owed);
+        position: absolute;
+        z-index: 1;
+        left: max(-39px, min(0px, 100% - 320px));
+        width: min(320px, var(--full));
+        max-height: var(--room);
+        overflow: hidden auto;
+        padding: 12px 14px 13px;
+        border: 1px solid color-mix(in oklab, var(--ink) 14%, transparent);
+        border-radius: 12px;
+        background: var(--raised);
+        box-shadow:
+          0 1px 2px rgb(0 0 0 / 0.08),
+          0 10px 30px rgb(0 0 0 / 0.2);
+        overflow-wrap: anywhere;
+        transition: border-color 200ms ease;
+      }
+      .card.needed {
+        border-color: color-mix(in oklab, var(--need) 45%, var(--raised));
+      }
+      :root.dark .card {
+        box-shadow:
+          0 1px 2px rgb(0 0 0 / 0.3),
+          0 12px 32px rgb(0 0 0 / 0.5);
+      }
+      [data-side='right'] .card {
+        right: max(-39px, min(0px, 100% - 320px));
+        left: auto;
+      }
+      .card[data-place='below'] {
+        top: calc(100% + 6px);
+      }
+      .card[data-place='above'] {
+        bottom: calc(100% + 6px);
+      }
+      .card[data-place='over'] {
+        top: calc(var(--under) + 6px);
+      }
+      .heading {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        font-weight: 600;
+        line-height: 21px;
+      }
+      .note-line {
+        margin-top: 2px;
+        overflow: hidden;
+        color: var(--soft);
+        font-size: 12.5px;
+        line-height: 20px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .questions {
+        display: grid;
+        gap: 5px;
+        margin-top: 5px;
+        font-size: 13px;
+        line-height: 20px;
+        transition: color 200ms ease;
+      }
+      .needed > .more > .questions {
+        color: var(--need-words);
+      }
+      .why {
+        margin-top: 2px;
+        color: var(--soft);
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+      .questions:not(:empty) ~ :is(.note-line, .why) {
+        margin-top: 6px;
+      }
+      .questions:empty,
+      .note-line:empty,
+      .why:empty {
+        display: none;
+      }
+      .pills:empty {
+        display: none;
+      }
+      .pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 7px;
+        margin-top: 11px;
+      }
+      .pill {
+        position: relative;
+        max-width: 100%;
+        padding: 3px 12px;
+        border: 1px solid color-mix(in oklab, var(--ink) 20%, transparent);
+        border-radius: 999px;
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+
+      /* --- nothing to show, not yet, or not up to date --- */
+      #notice {
+        padding: 6px 18px;
+        border-bottom: 1px solid var(--line);
+        color: var(--soft);
+        font-size: 12.5px;
+      }
+      #cover {
+        display: grid;
+        z-index: 2;
+        align-content: center;
+        justify-items: center;
+        gap: 14px;
+        padding: 0 28px 14vh;
+        color: var(--soft);
+        text-align: center;
+        text-wrap: balance;
+      }
+      #cover .detail {
+        font: 12px/1.5 var(--orca-font-mono, ui-monospace), monospace;
+        overflow-wrap: anywhere;
+        user-select: text;
+      }
+      #cover .action {
+        padding: 6px 14px;
+        background: var(--press);
+        color: var(--ink);
+      }
+      .motif {
+        position: relative;
+        width: 46px;
+        height: 40px;
+      }
+      .motif i {
+        position: absolute;
+        width: 28px;
+        height: 28px;
+        border: 1.5px solid color-mix(in oklab, var(--ink) 28%, var(--bg));
+        border-radius: 8px;
+        background: var(--bg);
+        inset: 0 auto auto 0;
+      }
+      .motif i + i {
+        inset: auto 0 0 auto;
+        background: var(--press);
+      }
+      .ghost {
+        display: flex;
+        gap: 11px;
+        align-items: center;
+        height: 57px;
+        padding: 0 16px;
+      }
+      .ghost i {
+        display: block;
+        width: 40px;
+        height: 40px;
+        border-radius: 11px;
+        background: var(--hover);
+      }
+      .me > i {
+        height: 30px;
+        border-radius: 9px;
+        background: var(--hover);
+      }
+      .me > i + i {
+        width: 88px;
+        height: 12px;
+        border-radius: 4px;
+      }
+      .ghost span {
+        display: grid;
+        flex: 1;
+        gap: 9px;
+      }
+      .ghost span i {
+        width: 38%;
+        height: 10px;
+        border-radius: 4px;
+      }
+      .ghost span i + i {
+        width: 76%;
+      }
+
+      @media (min-width: 700px) {
+        .row[aria-current] {
+          --ground: var(--press);
+          box-shadow: inset 0 0 0 1px var(--line);
+        }
+        .row.needed[aria-current] {
+          box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--need) 45%, transparent);
+        }
+      }
+      .row:active {
+        --ground: var(--press);
+      }
+      .toggle:active {
+        background: color-mix(in oklab, var(--ink) 6%, transparent);
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .row:not([aria-current]):hover {
+          --ground: var(--hover);
+        }
+        .number.number:hover {
+          color: var(--tone);
+        }
+        .number:hover .digits {
+          text-decoration: underline;
+          text-underline-offset: 3px;
+        }
+        .tab:hover {
+          color: var(--ink);
+        }
+        .pill:hover {
+          background: color-mix(in oklab, var(--ink) 8%, transparent);
+        }
+        .back:hover {
+          background: var(--hover);
+        }
+        .message:not(.open) .bubble:hover {
+          background: color-mix(in oklab, var(--surface), var(--ink) 4%);
+        }
+        .action:hover {
+          background: color-mix(in oklab, var(--ink) 7%, transparent);
+          color: var(--ink);
+        }
+        .fold:hover,
+        .toggle:hover ~ .rail > .fold {
+          background: color-mix(in oklab, var(--surface), var(--ink) 9%);
+          color: var(--ink);
+        }
+        .quote:hover {
+          color: var(--ink);
+        }
+        :is(.again, .text a):hover {
+          text-decoration-color: currentColor;
+        }
+        .text a.ref:hover {
+          background: color-mix(in oklab, var(--ink) 13%, transparent);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        ::before,
+        ::after {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+    </style>
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <div id="notice" role="status" hidden></div>
+    <main>
+      <nav id="list" class="pane"></nav>
+      <div id="chat" class="pane"></div>
+      <div id="cover" class="pane" role="status" hidden></div>
+    </main>
+  </body>
+</html>
